@@ -13,6 +13,9 @@ namespace Carbon::Parse {
 #define CARBON_PARSE_STATE(Name) auto Handle##Name(Context& context) -> void;
 #include "toolchain/parse/state.def"
 
+// Pops and runs the handler for the top state on the stack.
+auto DispatchState(Context& context) -> void;
+
 }  // namespace Carbon::Parse
 
 #endif  // CARBON_TOOLCHAIN_PARSE_HANDLE_H_

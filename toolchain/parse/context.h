@@ -702,6 +702,19 @@ class Context {
     return state_stack_;
   }
 
+  // golike mode (see `golike.h`): the receiver name of the method whose body is
+  // being parsed, which is parsed as `self`. `None` outside methods.
+  auto golike_receiver() const -> IdentifierId { return golike_receiver_; }
+  auto set_golike_receiver(IdentifierId receiver) -> void {
+    golike_receiver_ = receiver;
+  }
+
+  // golike mode: greater than zero while parsing an `if` or `for` header,
+  // where `T {` starts the block rather than a composite literal.
+  auto golike_no_composite_literal() -> int& {
+    return golike_no_composite_literal_;
+  }
+
   auto packaging_state() const -> PackagingState { return packaging_state_; }
   auto set_packaging_state(PackagingState packaging_state) -> void {
     packaging_state_ = packaging_state;
@@ -809,6 +822,9 @@ class Context {
   // The first non-packaging token, starting as invalid. Used for packaging
   // state warnings.
   Lex::TokenIndex first_non_packaging_token_ = Lex::TokenIndex::None;
+
+  IdentifierId golike_receiver_ = IdentifierId::None;
+  int golike_no_composite_literal_ = 0;
 };
 
 }  // namespace Carbon::Parse

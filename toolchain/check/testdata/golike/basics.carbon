@@ -13,10 +13,31 @@
 // --- basics.gol
 package main
 
+type Counter struct {
+	n, total int
+}
+
+func (c *Counter) Add(v int) {
+	c.n++
+	c.total += v
+}
+
+func (c Counter) Mean() int {
+	if c.n == 0 {
+		return 0
+	}
+	return c.total / c.n
+}
+
 func sum(n int) int {
-	total := 0
+	var total int
 	for i := 0; i < n; i++ {
+		if i%2 == 0 {
+			continue
+		}
 		total += i
 	}
-	return total
+	c := Counter{n: 0, total: 0}
+	c.Add(total)
+	return c.Mean() + int(int32(1))
 }

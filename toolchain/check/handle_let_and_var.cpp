@@ -14,6 +14,7 @@
 #include "toolchain/check/inst.h"
 #include "toolchain/check/interface.h"
 #include "toolchain/check/keyword_modifier_set.h"
+#include "toolchain/check/literal.h"
 #include "toolchain/check/member_access.h"
 #include "toolchain/check/modifiers.h"
 #include "toolchain/check/name_lookup.h"
@@ -220,9 +221,9 @@ auto HandleParseNode(Context& context, Parse::VariableInitializerId node_id)
 }
 
 // Make a default initialization expression for a `var` declaration.
-static auto MakeDefaultInit(Context& context, SemIR::LocId loc_id,
+static auto MakeDefaultInit(Context& context, Parse::NodeId node_id,
                             SemIR::InstId pattern_id) -> SemIR::InstId {
-  loc_id = context.insts().GetLocIdForDesugaring(loc_id);
+  auto loc_id = context.insts().GetLocIdForDesugaring(SemIR::LocId(node_id));
 
   // Extract the matched type from the pattern.
   //
@@ -233,6 +234,18 @@ static auto MakeDefaultInit(Context& context, SemIR::LocId loc_id,
       SemIR::ExtractScrutineeType(context.sem_ir(), pattern_type_id));
   if (type_inst_id == SemIR::ErrorInst::InstId) {
     return SemIR::ErrorInst::InstId;
+  }
+
+  // golike: variables start with Go's zero value rather than unformed.
+  if (context.tokens().is_golike()) {
+    auto type_id = context.types().GetTypeIdForTypeInstId(type_inst_id);
+    if (context.types().TryGetIntTypeInfo(type_id)) {
+      auto zero_id = MakeIntLiteral(context, node_id, context.ints().Add(0));
+      return ConvertToValueOfType(context, loc_id, zero_id, type_id);
+    }
+    if (type_id == GetSingletonType(context, SemIR::BoolType::TypeInstId)) {
+      return MakeBoolLiteral(context, loc_id, SemIR::BoolValue::False);
+    }
   }
 
   // Form `Type as Core.DefaultOrUnformed`.

@@ -16,14 +16,10 @@ namespace Carbon::Lex {
 // This is decided by the file extension `.gol`.
 auto IsGoLikeFilename(llvm::StringRef filename) -> bool;
 
-// Rewrites the token sequence of a lexed `.gol` file into the equivalent
-// Carbon token sequence, so that the unmodified Carbon parser, checker, and
-// lowering can process it.
-//
-// This is the prototype front end for the Go-style language described in
-// `golike/DESIGN.md`. It works on tokens rather than a parse tree, which limits
-// it to a small subset of the language; anything outside that subset is
-// diagnosed through `diagnose`.
+// Normalizes the tokens of a lexed `.gol` file for the parser's golike mode
+// (see `toolchain/parse/golike.h`): Go's automatic semicolons, keyword and
+// predeclared type name mapping, `&&`/`||`/`!`, and the `package main`,
+// `import` and `func main` forms. Problems are diagnosed through `diagnose`.
 //
 // `buffer` must be fully lexed, with balanced brackets.
 auto RewriteGoLikeTokens(

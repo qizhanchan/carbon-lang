@@ -432,6 +432,8 @@ class NodeStack {
       case Parse::NodeKind::IfExprIf:
       case Parse::NodeKind::ImplicitParamList:
       case Parse::NodeKind::WhileConditionStart:
+      case Parse::NodeKind::GoForConditionStart:
+      case Parse::NodeKind::GoForCondition:
         return Id::KindFor<SemIR::InstBlockId>();
       case Parse::NodeKind::FunctionDefinitionStart:
       case Parse::NodeKind::FunctionTerseDefinitionStart:
@@ -557,6 +559,8 @@ class NodeStack {
       case Parse::NodeKind::WhereAssignmentOperator:
       case Parse::NodeKind::WhereOperand:
       case Parse::NodeKind::WhileCondition:
+      case Parse::NodeKind::GoForStart:
+      case Parse::NodeKind::GoForPostStart:
         return Id::Kind::Invalid;
       default:
         // In this case, the kind must be determinable from the category, or we

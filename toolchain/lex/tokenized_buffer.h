@@ -324,6 +324,11 @@ class TokenizedBuffer : public Printable<TokenizedBuffer> {
 
   auto source() const -> const SourceBuffer& { return *source_; }
 
+  // Whether this buffer holds a Go-style (`.gol`) file, whose tokens were
+  // normalized by `golike.h`. The parser and checker have a golike mode for
+  // these.
+  auto is_golike() const -> bool { return is_golike_; }
+
  private:
   friend class Lexer;
   friend class GoLikeRewriter;
@@ -490,6 +495,9 @@ class TokenizedBuffer : public Printable<TokenizedBuffer> {
   // whose text can't be read back from the source at their byte offset.
   // Indexed by token index. Empty for Carbon source files.
   llvm::DenseMap<int32_t, llvm::StringRef> synthesized_spellings_;
+
+  // Whether this is a Go-style (`.gol`) file. Set by the golike rewrite.
+  bool is_golike_ = false;
 };
 
 inline auto TokenizedBuffer::GetKind(TokenIndex token) const -> TokenKind {

@@ -149,11 +149,9 @@ using IdentifierNameExpr =
 
 // The `self` value and `Self` type identifier keywords. Typically of the form
 // `self: Self`.
-using SelfValueName =
-    LeafNode<NodeKind::SelfValueName, Lex::SelfValueIdentifierTokenIndex>;
+using SelfValueName = LeafNode<NodeKind::SelfValueName, Lex::TokenIndex>;
 using SelfValueNameExpr =
-    LeafNode<NodeKind::SelfValueNameExpr, Lex::SelfValueIdentifierTokenIndex,
-             NodeCategory::Expr>;
+    LeafNode<NodeKind::SelfValueNameExpr, Lex::TokenIndex, NodeCategory::Expr>;
 using SelfTypeNameExpr =
     LeafNode<NodeKind::SelfTypeNameExpr, Lex::SelfTypeIdentifierTokenIndex,
              NodeCategory::Expr>;
@@ -193,7 +191,7 @@ struct IdentifierNameQualifierWithoutParams {
           {.bracketed_by = IdentifierNameNotBeforeSignature::Kind});
 
   IdentifierNameNotBeforeSignatureId name;
-  Lex::PeriodTokenIndex token;
+  Lex::TokenIndex token;
 };
 
 // A complete name in a declaration: `A.C(T: type).F(n: i32)`.
@@ -405,7 +403,7 @@ struct RefBindingName {
   static constexpr auto Kind =
       NodeKind::RefBindingName.Define({.child_count = 1});
 
-  Lex::RefTokenIndex token;
+  Lex::TokenIndex token;
   AnyRuntimeBindingPatternName name;
 };
 
@@ -441,7 +439,7 @@ struct LetBindingPattern {
               RefBindingName, RuntimeBindingName>
       name;
   BindingPatternTypeStartId introducer;
-  Lex::ColonTokenIndex token;
+  Lex::TokenIndex token;
   AnyExprId type;
 };
 
@@ -453,7 +451,7 @@ struct SelfBindingPattern {
   static constexpr auto Kind = NodeKind::SelfBindingPattern.Define(
       {.category = NodeCategory::Pattern, .child_count = 1});
 
-  Lex::SelfValueIdentifierTokenIndex token;
+  Lex::TokenIndex token;
   NodeIdOneOf<SelfValueName, RefBindingName> name;
 };
 
@@ -467,7 +465,7 @@ struct VarBindingPattern {
               RuntimeBindingName>
       name;
   BindingPatternTypeStartId introducer;
-  Lex::ColonTokenIndex token;
+  Lex::TokenIndex token;
   AnyExprId type;
 };
 
@@ -517,8 +515,7 @@ struct CompileTimeBindingPattern {
 
 using TuplePatternStart =
     LeafNode<NodeKind::TuplePatternStart, Lex::OpenParenTokenIndex>;
-using PatternListComma =
-    LeafNode<NodeKind::PatternListComma, Lex::CommaTokenIndex>;
+using PatternListComma = LeafNode<NodeKind::PatternListComma, Lex::TokenIndex>;
 
 // A parenthesized pattern that isn't an explicit parameter list.
 struct ParenPattern {
@@ -580,7 +577,7 @@ struct ReturnType {
   static constexpr auto Kind = NodeKind::ReturnType.Define(
       {.category = NodeCategory::ReturnSpecifier, .child_count = 1});
 
-  Lex::MinusGreaterTokenIndex token;
+  Lex::TokenIndex token;
   AnyExprId type;
 };
 
@@ -607,8 +604,8 @@ struct FunctionSignature {
   TokenKind token;
 };
 
-using FunctionDecl = FunctionSignature<NodeKind::FunctionDecl,
-                                       Lex::SemiTokenIndex, NodeCategory::Decl>;
+using FunctionDecl = FunctionSignature<NodeKind::FunctionDecl, Lex::TokenIndex,
+                                       NodeCategory::Decl>;
 using FunctionDefinitionStart =
     FunctionSignature<NodeKind::FunctionDefinitionStart,
                       Lex::OpenCurlyBraceTokenIndex, NodeCategory::None>;
@@ -743,12 +740,12 @@ struct AssociatedConstantDecl {
 // -----------
 
 using VariableIntroducer =
-    LeafNode<NodeKind::VariableIntroducer, Lex::VarTokenIndex>;
+    LeafNode<NodeKind::VariableIntroducer, Lex::TokenIndex>;
 using ReturnedModifier =
     LeafNode<NodeKind::ReturnedModifier, Lex::ReturnedTokenIndex,
              NodeCategory::Modifier>;
 using VariableInitializer =
-    LeafNode<NodeKind::VariableInitializer, Lex::EqualTokenIndex>;
+    LeafNode<NodeKind::VariableInitializer, Lex::TokenIndex>;
 
 // A `var` declaration: `var a: i32;` or `var a: i32 = 5;`.
 struct VariableDecl {
@@ -766,7 +763,7 @@ struct VariableDecl {
     AnyExprId value;
   };
   std::optional<Initializer> initializer;
-  Lex::SemiTokenIndex token;
+  Lex::TokenIndex token;
 };
 
 // A `var` pattern.
@@ -774,7 +771,7 @@ struct VariablePattern {
   static constexpr auto Kind = NodeKind::VariablePattern.Define(
       {.category = NodeCategory::Pattern, .child_count = 1});
 
-  Lex::VarTokenIndex token;
+  Lex::TokenIndex token;
   AnyPatternId inner;
 };
 
@@ -843,7 +840,7 @@ struct ExprStatement {
       {.category = NodeCategory::Statement, .child_count = 1});
 
   AnyExprId expr;
-  Lex::SemiTokenIndex token;
+  Lex::TokenIndex token;
 };
 
 using BreakStatementStart =
@@ -857,7 +854,7 @@ struct BreakStatement {
        .child_count = 1});
 
   BreakStatementStartId introducer;
-  Lex::SemiTokenIndex token;
+  Lex::TokenIndex token;
 };
 
 using ContinueStatementStart =
@@ -871,7 +868,7 @@ struct ContinueStatement {
        .child_count = 1});
 
   ContinueStatementStartId introducer;
-  Lex::SemiTokenIndex token;
+  Lex::TokenIndex token;
 };
 
 using ReturnStatementStart =
@@ -890,7 +887,7 @@ struct ReturnStatement {
   // but we don't have support for OneOf between a node kind and a category.
   std::optional<AnyExprId> expr;
   std::optional<ReturnVarModifierId> var;
-  Lex::SemiTokenIndex token;
+  Lex::TokenIndex token;
 };
 
 using ForHeaderStart =
@@ -927,8 +924,7 @@ struct ForStatement {
   CodeBlockId body;
 };
 
-using IfConditionStart =
-    LeafNode<NodeKind::IfConditionStart, Lex::OpenParenTokenIndex>;
+using IfConditionStart = LeafNode<NodeKind::IfConditionStart, Lex::TokenIndex>;
 
 // The condition portion of an `if` statement: `(expr)`.
 struct IfCondition {
@@ -937,7 +933,7 @@ struct IfCondition {
 
   IfConditionStartId left_paren;
   AnyExprId condition;
-  Lex::CloseParenTokenIndex token;
+  Lex::TokenIndex token;
 };
 
 using IfStatementElse =
@@ -982,6 +978,46 @@ struct WhileStatement {
   Lex::WhileTokenIndex token;
   WhileConditionId head;
   CodeBlockId body;
+};
+
+// golike nodes
+// ------------
+//
+// These are only formed for Go-style (`.gol`) files; see `golike.cpp`.
+
+// The `for` of a Go `for` statement.
+using GoForStart = LeafNode<NodeKind::GoForStart, Lex::ForTokenIndex>;
+
+// Marks the start of the loop condition. It has no token of its own.
+using GoForConditionStart =
+    LeafNode<NodeKind::GoForConditionStart, Lex::TokenIndex>;
+
+// The loop condition. Absent for `for {` and `for init;; post {`.
+struct GoForCondition {
+  static constexpr auto Kind = NodeKind::GoForCondition.Define(
+      {.bracketed_by = GoForConditionStart::Kind});
+
+  GoForConditionStartId start;
+  std::optional<AnyExprId> condition;
+  Lex::TokenIndex token;
+};
+
+// Marks the start of the post statement, which follows the body in the tree
+// even though it precedes it in the source.
+using GoForPostStart = LeafNode<NodeKind::GoForPostStart, Lex::TokenIndex>;
+
+// `for init; cond; post { body }`, `for cond { body }` or `for { body }`.
+struct GoForStatement {
+  static constexpr auto Kind = NodeKind::GoForStatement.Define(
+      {.category = NodeCategory::Statement, .bracketed_by = GoForStart::Kind});
+
+  GoForStartId start;
+  std::optional<AnyStatementId> init;
+  GoForConditionId condition;
+  CodeBlockId body;
+  GoForPostStartId post_start;
+  std::optional<AnyStatementId> post;
+  Lex::TokenIndex token;
 };
 
 // The start of a pack expansion: `...`. This marks the beginning of the
@@ -1161,10 +1197,10 @@ struct FormLiteral {
 };
 
 using TypeOfExprKeyword =
-    LeafNode<NodeKind::TypeOfExprKeyword, Lex::TypeOfTokenIndex>;
+    LeafNode<NodeKind::TypeOfExprKeyword, Lex::TokenIndex>;
 
 using TypeOfExprOpenParen =
-    LeafNode<NodeKind::TypeOfExprOpenParen, Lex::OpenParenTokenIndex>;
+    LeafNode<NodeKind::TypeOfExprOpenParen, Lex::TokenIndex>;
 
 // A `typeof` expression: `typeof(expr)`.
 struct TypeOfExpr {
@@ -1176,7 +1212,7 @@ struct TypeOfExpr {
   TypeOfExprKeywordId keyword;
   TypeOfExprOpenParenId start;
   AnyExprId operand;
-  Lex::CloseParenTokenIndex token;
+  Lex::TokenIndex token;
 };
 
 // The opening portion of an indexing expression: `a[`.
@@ -1566,7 +1602,7 @@ struct StructFieldDesignator {
   static constexpr auto Kind =
       NodeKind::StructFieldDesignator.Define({.child_count = 1});
 
-  Lex::PeriodTokenIndex token;
+  Lex::TokenIndex token;
   NodeIdOneOf<IdentifierNameNotBeforeSignature, BaseName> name;
 };
 
@@ -1576,7 +1612,7 @@ struct StructLiteralField {
       {.bracketed_by = StructFieldDesignator::Kind, .child_count = 2});
 
   StructFieldDesignatorId designator;
-  Lex::EqualTokenIndex token;
+  Lex::TokenIndex token;
   AnyExprId expr;
 };
 
@@ -1599,6 +1635,17 @@ struct StructLiteral {
   StructLiteralStartId start;
   CommaSeparatedList<StructLiteralFieldId, StructLiteralCommaId> fields;
   Lex::CloseCurlyBraceTokenIndex token;
+};
+
+// golike: a composite literal `T{f: v}`. The struct literal comes first in
+// the tree, followed by the type it's converted to.
+struct GoCompositeLiteral {
+  static constexpr auto Kind = NodeKind::GoCompositeLiteral.Define(
+      {.category = NodeCategory::Expr, .child_count = 2});
+
+  StructLiteralId literal;
+  AnyExprId type;
+  Lex::TokenIndex token;
 };
 
 // Struct type literals, such as `{.a: i32}`.
@@ -1680,8 +1727,7 @@ struct StructPattern {
 // ------------------------------------
 
 // `class`
-using ClassIntroducer =
-    LeafNode<NodeKind::ClassIntroducer, Lex::ClassTokenIndex>;
+using ClassIntroducer = LeafNode<NodeKind::ClassIntroducer, Lex::TokenIndex>;
 
 // A class signature `class C`
 template <const NodeKind& KindT, typename TokenKind,

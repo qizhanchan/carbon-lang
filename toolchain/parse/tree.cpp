@@ -55,7 +55,9 @@ auto Tree::Verify() const -> ErrorOr<Success> {
         "Lex::TokenizedBuffer expected up to {1} nodes for {2} tokens.",
         num_nodes, tokens_->expected_max_parse_tree_size(), tokens_->size()));
   }
-  if (!has_errors() && num_nodes < tokens_->size()) {
+  // golike files skip tokens that Carbon would turn into nodes, such as the
+  // automatic semicolons after `}`.
+  if (!has_errors() && !tokens_->is_golike() && num_nodes < tokens_->size()) {
     return Error(
         llvm::formatv("Tree has {0} nodes and no errors, but expected at least "
                       "{1} nodes to match the number of tokens.",

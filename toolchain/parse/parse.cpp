@@ -7,6 +7,7 @@
 #include "common/check.h"
 #include "common/pretty_stack_trace_function.h"
 #include "toolchain/parse/context.h"
+#include "toolchain/parse/golike.h"
 #include "toolchain/parse/handle.h"
 #include "toolchain/parse/node_kind.h"
 #include "toolchain/parse/tree_and_subtrees.h"
@@ -16,6 +17,21 @@ namespace Carbon::Parse {
 auto HandleInvalid(Context& context) -> void {
   CARBON_FATAL("The Invalid state shouldn't be on the stack: {0}",
                context.PopState());
+}
+
+auto HandleGoLikeSentinel(Context& context) -> void {
+  CARBON_FATAL("The GoLikeSentinel state shouldn't be dispatched: {0}",
+               context.PopState());
+}
+
+auto DispatchState(Context& context) -> void {
+  switch (context.state_stack().back().kind) {
+#define CARBON_PARSE_STATE(Name) \
+  case StateKind::Name:          \
+    Handle##Name(context);       \
+    break;
+#include "toolchain/parse/state.def"
+  }
 }
 
 auto Parse(Lex::TokenizedBuffer& tokens, ParseOptions options) -> Tree {
@@ -31,15 +47,12 @@ auto Parse(Lex::TokenizedBuffer& tokens, ParseOptions options) -> Tree {
   context.AddLeafNode(NodeKind::FileStart,
                       context.ConsumeChecked(Lex::TokenKind::FileStart));
 
-  context.PushState(StateKind::DeclScopeLoopAsRegular);
-
-  while (!context.state_stack().empty()) {
-    switch (context.state_stack().back().kind) {
-#define CARBON_PARSE_STATE(Name) \
-  case StateKind::Name:          \
-    Handle##Name(context);       \
-    break;
-#include "toolchain/parse/state.def"
+  if (tokens.is_golike()) {
+    ParseGoLikeFile(context);
+  } else {
+    context.PushState(StateKind::DeclScopeLoopAsRegular);
+    while (!context.state_stack().empty()) {
+      DispatchState(context);
     }
   }
 

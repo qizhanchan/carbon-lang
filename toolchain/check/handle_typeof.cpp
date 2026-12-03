@@ -3,8 +3,11 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 #include "toolchain/check/context.h"
+#include "toolchain/check/convert.h"
 #include "toolchain/check/handle.h"
 #include "toolchain/check/inst.h"
+#include "toolchain/check/literal.h"
+#include "toolchain/check/type.h"
 
 namespace Carbon::Check {
 
@@ -29,6 +32,17 @@ auto HandleParseNode(Context& context, Parse::TypeOfExprOpenParenId /*node_id*/)
 
 auto HandleParseNode(Context& context, Parse::TypeOfExprId node_id) -> bool {
   auto operand_id = context.node_stack().PopExpr();
+
+  // golike: the parser forms `typeof(e)` as the type of `x := e`. Go gives an
+  // untyped integer constant the type `int`, which is `i64`.
+  if (context.tokens().is_golike() &&
+      context.insts().Get(operand_id).type_id() ==
+          GetSingletonType(context, SemIR::IntLiteralType::TypeInstId)) {
+    auto int_type_id = MakeIntType(context, node_id, SemIR::IntKind::Signed,
+                                   context.ints().Add(64));
+    operand_id =
+        ConvertToValueOfType(context, node_id, operand_id, int_type_id);
+  }
   context.scope_stack().Pop();
 
   // Finish building the operand region. Unlike regions that are later spliced

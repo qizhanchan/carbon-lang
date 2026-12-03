@@ -90,7 +90,11 @@ cc_library(
 
 cc_library(
     name = "parse",
-    srcs = ["parse.cpp"] +
+    srcs = [
+        "golike.cpp",
+        "golike.h",
+        "parse.cpp",
+    ] +
     # Glob handler files to avoid missing any.
     glob([
         "handle_*.cpp",

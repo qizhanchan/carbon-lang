@@ -351,7 +351,10 @@ TEST_F(TypedNodeTest, VerifyInvalid) {
   ASSERT_TRUE(f_intro.has_value());
 
   // Change the kind of the introducer and check we get a good trace log.
-  Peer::SetNodeKind(tree.tree(), f_sig->introducer, NodeKind::ClassIntroducer);
+  // (Not `ClassIntroducer`, which accepts any token because golike files form
+  // it on `type`.)
+  Peer::SetNodeKind(tree.tree(), f_sig->introducer,
+                    NodeKind::InterfaceIntroducer);
 
   // The introducer should not extract as a FunctionIntroducer any more because
   // the kind is wrong.
@@ -362,21 +365,22 @@ TEST_F(TypedNodeTest, VerifyInvalid) {
 
     Error err = trace;
     EXPECT_EQ(err.message(),
-              "VerifyExtractAs error: wrong kind ClassIntroducer, expected "
+              "VerifyExtractAs error: wrong kind InterfaceIntroducer, expected "
               "FunctionIntroducer\n");
   }
 
-  // The introducer should also not extract as a ClassIntroducer because the
+  // The introducer should also not extract as a InterfaceIntroducer because the
   // token kind is wrong.
   {
     ErrorBuilder trace;
-    EXPECT_FALSE(Peer::VerifyExtractAs<ClassIntroducer>(tree, f_sig->introducer,
-                                                        &trace));
+    EXPECT_FALSE(Peer::VerifyExtractAs<InterfaceIntroducer>(
+        tree, f_sig->introducer, &trace));
 
     Error err = trace;
-    EXPECT_THAT(err.message(),
-                testing::HasSubstr(
-                    "\nToken Class expected for ClassIntroducer, found Fn\n"));
+    EXPECT_THAT(
+        err.message(),
+        testing::HasSubstr(
+            "\nToken Interface expected for InterfaceIntroducer, found Fn\n"));
   }
 
   // The signature should not extract as a FunctionDefinitionStart because the
@@ -391,7 +395,7 @@ TEST_F(TypedNodeTest, VerifyInvalid) {
                                    R"Trace((?s).*
 NodeIdForKind error: wrong kind IdentifierNameMaybeBeforeSignature, expected ImplicitParamList
 .*
-Error: ClassIntroducer node left unconsumed.)Trace"));
+Error: InterfaceIntroducer node left unconsumed.)Trace"));
   }
 }
 

@@ -4,8 +4,10 @@
 
 #include "toolchain/check/call.h"
 #include "toolchain/check/context.h"
+#include "toolchain/check/convert.h"
 #include "toolchain/check/handle.h"
 #include "toolchain/check/inst.h"
+#include "toolchain/check/type.h"
 #include "toolchain/sem_ir/expr_info.h"
 #include "toolchain/sem_ir/inst.h"
 
@@ -23,6 +25,18 @@ auto HandleParseNode(Context& context, Parse::CallExprId node_id) -> bool {
   // block on the stack until the end of this function.
   context.param_and_arg_refs_stack().EndNoPop(Parse::NodeKind::CallExprStart);
   auto callee_id = context.node_stack().Pop<Parse::NodeKind::CallExprStart>();
+
+  // golike: Go's conversion `T(x)` is `x as T`.
+  auto args = context.param_and_arg_refs_stack().PeekCurrentBlockContents();
+  if (context.tokens().is_golike() && args.size() == 1 &&
+      context.insts().Get(callee_id).type_id() == SemIR::TypeType::TypeId) {
+    auto type_id = ExprAsType(context, node_id, callee_id).type_id;
+    auto result_id = ConvertForExplicitAs(context, node_id, args.front(),
+                                          type_id, /*unsafe=*/false);
+    context.param_and_arg_refs_stack().PopAndDiscard();
+    context.node_stack().Push(node_id, result_id);
+    return true;
+  }
 
   auto call_id = PerformCall(
       context, node_id, callee_id,

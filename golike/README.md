@@ -5,8 +5,9 @@ C/C++ 的生态，Rust 级的内存安全，没有垃圾回收。
 
 设计文档、纸面 demo，加上第一个能跑的编译器原型。
 
-- [proto/](proto/)：原型 0。改过的 Carbon 工具链把 Go 语法的 `.gol` 文件编译成可执行文件，
-  目前只支持整数、函数、`if`、`for`、`var`/`:=`。做法和限制见 [proto/README.md](proto/README.md)。
+- [proto/](proto/)：编译器原型。改过的 Carbon 工具链（词法、语法分析、语义检查）把 Go 语法的
+  `.gol` 文件编译成可执行文件，支持整数、函数、控制流、结构体和方法。做法和限制见
+  [proto/README.md](proto/README.md)。
 
 - [DESIGN.md](DESIGN.md)：设计决定、默认方案、未定项。
 - [demos/FINDINGS.md](demos/FINDINGS.md)：demo 验证的结果和暴露的问题。

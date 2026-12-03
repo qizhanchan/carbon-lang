@@ -61,6 +61,11 @@
 // not be put on the state stack.
 CARBON_PARSE_STATE(Invalid)
 
+// A marker pushed by the golike parser (see `golike.cpp`) below a state it runs
+// to completion, so that errors propagated with `ReturnErrorOnState` have
+// somewhere to go. It's never dispatched.
+CARBON_PARSE_STATE(GoLikeSentinel)
+
 // Handles an index expression:
 //
 // a[0]

@@ -5,6 +5,7 @@
 #include "toolchain/diagnostics/format_providers.h"
 #include "toolchain/lex/token_kind.h"
 #include "toolchain/parse/context.h"
+#include "toolchain/parse/golike.h"
 #include "toolchain/parse/handle.h"
 
 namespace Carbon::Parse {
@@ -76,6 +77,10 @@ auto HandleExprInPostfix(Context& context) -> void {
   // expression.
   switch (auto token_kind = context.PositionKind()) {
     case Lex::TokenKind::Identifier: {
+      if (context.tokens().is_golike() &&
+          TryHandleGoLikePrimary(context, state)) {
+        break;
+      }
       context.AddLeafNode(NodeKind::IdentifierNameExpr, context.Consume());
       context.PushState(state);
       break;
