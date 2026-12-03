@@ -49,6 +49,11 @@ func make() Point {
 
 // CHECK:STDOUT: - filename: func.gol
 // CHECK:STDOUT:   ╭─FileStart ''
+// CHECK:STDOUT:   │ ╭─ImportIntroducer 'import'
+// CHECK:STDOUT:   │ ├─CppPackageName 'Cpp'
+// CHECK:STDOUT:   │ │ ╭─LibraryName '"golike.h"'
+// CHECK:STDOUT:   │ ├─LibrarySpecifier 'library'
+// CHECK:STDOUT:   ├─ImportDecl ';'
 // CHECK:STDOUT:   │   ╭─FunctionIntroducer 'fn'
 // CHECK:STDOUT:   │   ├─IdentifierNameMaybeBeforeSignature 'add'
 // CHECK:STDOUT:   │   │ ╭─ExplicitParamListStart '('
@@ -108,6 +113,11 @@ func make() Point {
 // CHECK:STDOUT:   (root)
 // CHECK:STDOUT: - filename: for.gol
 // CHECK:STDOUT:   ╭─FileStart ''
+// CHECK:STDOUT:   │ ╭─ImportIntroducer 'import'
+// CHECK:STDOUT:   │ ├─CppPackageName 'Cpp'
+// CHECK:STDOUT:   │ │ ╭─LibraryName '"golike.h"'
+// CHECK:STDOUT:   │ ├─LibrarySpecifier 'library'
+// CHECK:STDOUT:   ├─ImportDecl ';'
 // CHECK:STDOUT:   │   ╭─FunctionIntroducer 'fn'
 // CHECK:STDOUT:   │   ├─IdentifierNameMaybeBeforeSignature 'f'
 // CHECK:STDOUT:   │   │ ╭─ExplicitParamListStart '('
@@ -168,6 +178,11 @@ func make() Point {
 // CHECK:STDOUT:   (root)
 // CHECK:STDOUT: - filename: struct.gol
 // CHECK:STDOUT:   ╭─FileStart ''
+// CHECK:STDOUT:   │ ╭─ImportIntroducer 'import'
+// CHECK:STDOUT:   │ ├─CppPackageName 'Cpp'
+// CHECK:STDOUT:   │ │ ╭─LibraryName '"golike.h"'
+// CHECK:STDOUT:   │ ├─LibrarySpecifier 'library'
+// CHECK:STDOUT:   ├─ImportDecl ';'
 // CHECK:STDOUT:   │   ╭─ClassIntroducer 'type'
 // CHECK:STDOUT:   │   ├─IdentifierNameNotBeforeSignature 'Point'
 // CHECK:STDOUT:   │ ╭─ClassDefinitionStart '{'

@@ -329,6 +329,13 @@ class TokenizedBuffer : public Printable<TokenizedBuffer> {
   // these.
   auto is_golike() const -> bool { return is_golike_; }
 
+  // golike: adds a token, outside the token sequence, for the parser to use in
+  // nodes that need a name or number the source doesn't spell out, such as a
+  // temporary variable. It borrows the position of `anchor`.
+  auto AddGoLikeIdentifier(llvm::StringRef name, TokenIndex anchor)
+      -> TokenIndex;
+  auto AddGoLikeIntLiteral(int64_t value, TokenIndex anchor) -> TokenIndex;
+
  private:
   friend class Lexer;
   friend class GoLikeRewriter;

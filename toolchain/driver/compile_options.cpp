@@ -509,6 +509,11 @@ auto CompileOptions::BuildClangInvocation(DriverEnv& driver_env)
   for (llvm::StringRef arg : codegen_clang_args) {
     all_clang_args.push_back(arg);
   }
+  // The golike runtime header (`golike/rt/golike.h`), which `.gol` files
+  // import.
+  std::string golike_include =
+      "-I" + (driver_env.installation->core_package() / "golike").string();
+  all_clang_args.push_back(golike_include);
   all_clang_args.append(clang_args.begin(), clang_args.end());
   auto clang_invocation = Carbon::BuildClangInvocation(
       *driver_env.consumer, driver_env.fs, *driver_env.installation,

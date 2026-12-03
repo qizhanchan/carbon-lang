@@ -152,6 +152,12 @@ toolchain_files(
 )
 
 toolchain_files(
+    name = "golike_runtime",
+    srcs = ["//golike/rt:golike.h"],
+    prefix = "core/golike/",
+)
+
+toolchain_files(
     name = "core_library",
     srcs = ["//core:core_library"],
     prefix = "core/",
@@ -292,6 +298,7 @@ filegroup(
         ":carbon-busybox",
         ":clang_hdrs",
         ":core",
+        ":golike_runtime",
         ":install_marker",
         ":libcxx_hdrs",
         ":libcxxabi_hdrs",
@@ -378,6 +385,7 @@ filegroup(
         ":clang_hdrs",
         ":core",
         ":core_library",
+        ":golike_runtime",
         ":install_marker",
         ":installed_bazel_files",
         ":libc_internal_libcxx_hdrs",

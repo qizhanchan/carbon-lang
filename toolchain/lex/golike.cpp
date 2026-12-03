@@ -76,6 +76,8 @@ class GoLikeRewriter {
   // Rewrites an `import` declaration starting at `p`; returns the index after
   // it.
   auto Import(int p) -> int;
+  // Emits `import Cpp library "golike.h";`, anchored at token `anchor`.
+  auto ImportRuntime(int anchor) -> void;
   auto FindStmtEnd(int p) const -> int;
 
   TokenizedBuffer& buffer_;
@@ -172,8 +174,6 @@ auto GoLikeRewriter::Prepare() -> void {
         info = TokenInfo(TokenKind::Fn, space, offset);
       } else if (text == "bool") {
         info = TokenInfo(TokenKind::Bool, space, offset);
-      } else if (text == "string") {
-        info = TokenInfo(TokenKind::Str, space, offset);
       }
     }
 
@@ -274,6 +274,13 @@ auto GoLikeRewriter::Import(int p) -> int {
     if (name.empty()) {
       name = path;
     }
+    // Standard library packages are part of the runtime (`golike.h`), found
+    // by the checker's fallback lookup.
+    if (llvm::is_contained({"fmt", "errors", "math", "slices", "strings",
+                            "strconv", "bytes", "io", "net", "task"},
+                           path)) {
+      return;
+    }
     out_.push_back(toks_[p].info.WithLeadingSpace(true));
     EmitIdent(name, i, true);
     out_.push_back(
@@ -293,14 +300,43 @@ auto GoLikeRewriter::Import(int p) -> int {
   return Kind(s) == TokenKind::Semi ? s + 1 : s;
 }
 
+auto GoLikeRewriter::ImportRuntime(int anchor) -> void {
+  int32_t offset = toks_[anchor].info.byte_offset();
+  out_.push_back(TokenInfo(TokenKind::Import, true, offset));
+  out_.push_back(TokenInfo(TokenKind::Cpp, true, offset));
+  out_.push_back(TokenInfo(TokenKind::Library, true, offset));
+  out_spellings_.push_back(
+      {static_cast<int32_t>(out_.size()), "\"golike.h\""});
+  out_.push_back(TokenInfo(
+      TokenKind::StringLiteral, true,
+      buffer_.value_stores_->string_literal_values().Add("golike.h").index,
+      offset));
+  out_.push_back(TokenInfo(TokenKind::Semi, false, offset));
+}
+
 auto GoLikeRewriter::Run() -> void {
   Prepare();
+  bool imported_runtime = false;
   for (int i = 0; i <= Last();) {
+    // The runtime import goes after the package declaration, if any.
+    if (!imported_runtime && Kind(i) != TokenKind::FileStart &&
+        Kind(i) != TokenKind::Package) {
+      ImportRuntime(i);
+      imported_runtime = true;
+    }
     if (Kind(i) == TokenKind::Package && IsIdent(i + 1, "main") &&
         Kind(i + 2) == TokenKind::Semi) {
       // `package main` is Carbon's default `Main` package, which has no
       // declaration.
       i += 3;
+      continue;
+    }
+    if (Kind(i) == TokenKind::Package) {
+      // `package p;` is kept.
+      int s = FindStmtEnd(i);
+      for (; i <= s && i <= Last(); ++i) {
+        EmitCopy(i);
+      }
       continue;
     }
     if (Kind(i) == TokenKind::Import) {

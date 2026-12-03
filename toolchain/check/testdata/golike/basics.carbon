@@ -13,6 +13,12 @@
 // --- basics.gol
 package main
 
+// CHECK:STDERR:        ╭─┤ basics.gol:[[@LINE+6]]:10
+// CHECK:STDERR: ->     │ #include "golike.h"
+// CHECK:STDERR:        ·          ━━━━━┳━━━━
+// CHECK:STDERR:        ·               ┗━━┫ error: 'golike.h' file not found [CppInteropParseError]
+// CHECK:STDERR:        ╰────
+// CHECK:STDERR:
 type Counter struct {
 	n, total int
 }

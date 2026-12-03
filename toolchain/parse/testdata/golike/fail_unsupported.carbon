@@ -55,6 +55,11 @@ func f(a int) (int, int) {
 
 // CHECK:STDOUT: - filename: fail_unsupported.gol
 // CHECK:STDOUT:   ╭─FileStart ''
+// CHECK:STDOUT:   │ ╭─ImportIntroducer 'import'
+// CHECK:STDOUT:   │ ├─CppPackageName 'Cpp'
+// CHECK:STDOUT:   │ │ ╭─LibraryName '"golike.h"'
+// CHECK:STDOUT:   │ ├─LibrarySpecifier 'library'
+// CHECK:STDOUT:   ├─ImportDecl ';'
 // CHECK:STDOUT:   │ ╭─InvalidParseStart 'type' has_error
 // CHECK:STDOUT:   ├─InvalidParseSubtree ';' has_error
 // CHECK:STDOUT:   │   ╭─FunctionIntroducer 'fn'

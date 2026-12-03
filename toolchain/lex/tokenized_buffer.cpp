@@ -8,6 +8,7 @@
 #include <cmath>
 #include <iterator>
 #include <optional>
+#include <string>
 #include <utility>
 
 #include "common/check.h"
@@ -208,6 +209,33 @@ auto TokenizedBuffer::AddPostLexingRecoveryTokenAsIdentifier(TokenIndex token)
   auto identifier_id = value_stores_->identifiers().Add(GetTokenText(token));
   return AddPostLexingRecoveryToken(
       token_infos_.Get(token).AsErrorRecoveryIdentifier(identifier_id));
+}
+
+auto TokenizedBuffer::AddGoLikeIdentifier(llvm::StringRef name,
+                                          TokenIndex anchor) -> TokenIndex {
+  char* storage = allocator_.Allocate<char>(name.size());
+  llvm::copy(name, storage);
+  llvm::StringRef text(storage, name.size());
+  auto id = value_stores_->identifiers().Add(text);
+  auto token = AddPostLexingRecoveryToken(
+      TokenInfo(TokenKind::Identifier, /*has_leading_space=*/true, id.index,
+                token_infos_.Get(anchor).byte_offset()));
+  synthesized_spellings_.insert({token.index, text});
+  return token;
+}
+
+auto TokenizedBuffer::AddGoLikeIntLiteral(int64_t value, TokenIndex anchor)
+    -> TokenIndex {
+  std::string spelling = std::to_string(value);
+  char* storage = allocator_.Allocate<char>(spelling.size());
+  llvm::copy(spelling, storage);
+  auto token = AddPostLexingRecoveryToken(TokenInfo(
+      TokenKind::IntLiteral, /*has_leading_space=*/true,
+      value_stores_->ints().Add(value).AsTokenPayload(),
+      token_infos_.Get(anchor).byte_offset()));
+  synthesized_spellings_.insert(
+      {token.index, llvm::StringRef(storage, spelling.size())});
+  return token;
 }
 
 auto TokenizedBuffer::AddPostLexingRecoveryToken(TokenInfo info) -> TokenIndex {

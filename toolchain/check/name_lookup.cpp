@@ -191,6 +191,48 @@ auto TryGetLookupResultInCurrentScope(Context& context, SemIR::LocId loc_id,
   return true;
 }
 
+auto LookupGoLikeRuntimeName(Context& context, SemIR::LocId loc_id,
+                             SemIR::NameId name_id) -> LookupResult {
+  LookupResult not_found = {
+      .specific_id = SemIR::SpecificId::None,
+      .scope_result = SemIR::ScopeLookupResult::MakeNotFound()};
+  auto scope_of = [&](SemIR::InstId inst_id) -> SemIR::NameScopeId {
+    if (auto ns = context.insts().TryGetAs<SemIR::Namespace>(inst_id)) {
+      return ns->name_scope_id;
+    }
+    return SemIR::NameScopeId::None;
+  };
+  auto cpp = LookupUnqualifiedName(context, loc_id, SemIR::NameId::Cpp,
+                                   /*required=*/false);
+  if (!cpp.scope_result.is_found()) {
+    return not_found;
+  }
+  auto cpp_scope = scope_of(cpp.scope_result.target_inst_id());
+  if (!cpp_scope.has_value()) {
+    return not_found;
+  }
+  auto golike = LookupQualifiedName(
+      context, loc_id,
+      SemIR::NameId::ForIdentifier(context.identifiers().Add("golike")),
+      LookupScope{.name_scope_id = cpp_scope,
+                  .specific_id = SemIR::SpecificId::None,
+                  .self_const_id = SemIR::ConstantId::None},
+      /*required=*/false);
+  if (!golike.scope_result.is_found()) {
+    return not_found;
+  }
+  auto golike_scope = scope_of(golike.scope_result.target_inst_id());
+  if (!golike_scope.has_value()) {
+    return not_found;
+  }
+  return LookupQualifiedName(
+      context, loc_id, name_id,
+      LookupScope{.name_scope_id = golike_scope,
+                  .specific_id = SemIR::SpecificId::None,
+                  .self_const_id = SemIR::ConstantId::None},
+      /*required=*/false);
+}
+
 auto LookupUnqualifiedName(Context& context, SemIR::LocId loc_id,
                            SemIR::NameId name_id, bool required)
     -> LookupResult {
@@ -268,6 +310,16 @@ auto LookupUnqualifiedName(Context& context, SemIR::LocId loc_id,
             .scope_result = SemIR::ScopeLookupResult::MakeFound(
                 lexical_result, SemIR::AccessKind::Public),
             .lexical_scope_index = lexical_lookup_result.scope_index};
+  }
+
+  // golike: names that aren't declared in the file come from the runtime,
+  // `Cpp.golike` (`golike/rt/golike.h`). This plays the role of Go's universe
+  // scope and standard library packages.
+  if (context.tokens().is_golike() && name_id != SemIR::NameId::Cpp) {
+    if (auto result = LookupGoLikeRuntimeName(context, loc_id, name_id);
+        result.scope_result.is_found()) {
+      return result;
+    }
   }
 
   // We didn't find anything at all.

@@ -64,6 +64,10 @@ auto LookupNameInDecl(Context& context, SemIR::LocId loc_id,
                       SemIR::NameId name_id, SemIR::NameScopeId scope_id,
                       ScopeIndex scope_index) -> SemIR::ScopeLookupResult;
 
+// golike: looks up `name_id` in the runtime namespace `Cpp.golike`.
+auto LookupGoLikeRuntimeName(Context& context, SemIR::LocId loc_id,
+                             SemIR::NameId name_id) -> LookupResult;
+
 // Performs an unqualified name lookup, returning the referenced `InstId`.
 auto LookupUnqualifiedName(Context& context, SemIR::LocId loc_id,
                            SemIR::NameId name_id, bool required = true)
