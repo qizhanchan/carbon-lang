@@ -1702,6 +1702,20 @@ struct GoArrayLiteral {
   Lex::TokenIndex token;
 };
 
+// `map[K]V{k: v, ...}`.
+using GoMapLiteralStart =
+    LeafNode<NodeKind::GoMapLiteralStart, Lex::TokenIndex>;
+struct GoMapLiteral {
+  static constexpr auto Kind = NodeKind::GoMapLiteral.Define(
+      {.category = NodeCategory::Expr,
+       .bracketed_by = GoMapLiteralStart::Kind});
+
+  GoMapLiteralStartId start;
+  // The key type and the value type, followed by each key and its value.
+  llvm::SmallVector<AnyExprId> types_and_elements;
+  Lex::TokenIndex token;
+};
+
 // golike: the zero value of a type, for `T{}` and missing struct fields.
 struct GoZeroValue {
   static constexpr auto Kind = NodeKind::GoZeroValue.Define(

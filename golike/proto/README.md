@@ -7,6 +7,9 @@
 |---|---|
 | `main.gol` | 函数、递归、`if`、三种 `for`、`continue`、`var`/`:=`、64 位整数 |
 | `structs.gol` | 结构体、值接收者和指针接收者方法、复合字面量、结构体参数、`for {}` 加 `break`、类型转换 |
+| `features.gol` | 切片和 map 字面量（含省略元素类型）、闭包、带多个值的 `switch`、浮点转整数、`defer` |
+
+更大的程序见 `../demos/` 的三个 demo。
 
 ## 怎么跑
 
@@ -23,7 +26,7 @@ bazelisk build //toolchain:carbon
 go run golike/proto/structs.go
 ```
 
-两个 demo 的输出都与 Go 版本逐行一致。
+三个程序的输出都与 Go 版本逐行一致。
 
 看语法树（Go 语法生成的 Carbon 语法树节点）：
 

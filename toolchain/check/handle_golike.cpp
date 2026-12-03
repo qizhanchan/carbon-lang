@@ -17,6 +17,7 @@
 #include "toolchain/check/member_access.h"
 #include "toolchain/check/call.h"
 #include "toolchain/check/type.h"
+#include "toolchain/check/type_completion.h"
 
 namespace Carbon::Check {
 
@@ -197,6 +198,44 @@ auto HandleParseNode(Context& context, Parse::GoArrayLiteralId node_id)
     element = ConvertToValueOfType(context, node_id, element, type_id);
   }
   return HandleRuntimeTypeCall(context, node_id, "array_of", elements);
+}
+
+// `map[K]V{k: v}` is `Cpp.golike.map_of(Map(K, V) zero value, k as K, v as V)`.
+
+auto HandleParseNode(Context& context, Parse::GoMapLiteralStartId node_id)
+    -> bool {
+  context.node_stack().Push(node_id);
+  return true;
+}
+
+auto HandleParseNode(Context& context, Parse::GoMapLiteralId node_id) -> bool {
+  llvm::SmallVector<SemIR::InstId> elements;
+  while (!context.node_stack().PeekIs(Parse::NodeKind::GoMapLiteralStart)) {
+    elements.push_back(context.node_stack().PopExpr());
+  }
+  context.node_stack()
+      .PopAndDiscardSoloNodeId<Parse::NodeKind::GoMapLiteralStart>();
+  std::reverse(elements.begin(), elements.end());
+  if (elements.size() < 2 || elements.size() % 2 != 0) {
+    context.node_stack().Push(node_id, SemIR::ErrorInst::InstId);
+    return true;
+  }
+  auto key_type_id = ExprAsType(context, node_id, elements[0]).type_id;
+  auto value_type_id = ExprAsType(context, node_id, elements[1]).type_id;
+  auto map_type_inst_id = CallGoLikeRuntime(context, node_id, "Map",
+                                            {elements[0], elements[1]});
+  auto map_type_id = ExprAsType(context, node_id, map_type_inst_id).type_id;
+  // Instantiates the C++ class template before its constructor is used.
+  TryToCompleteType(context, map_type_id, node_id);
+  llvm::SmallVector<SemIR::InstId> args = {
+      MakeDefaultOrUnformedValue(context, node_id, map_type_id)};
+  for (size_t i = 2; i < elements.size(); i += 2) {
+    args.push_back(
+        ConvertToValueOfType(context, node_id, elements[i], key_type_id));
+    args.push_back(ConvertToValueOfType(context, node_id, elements[i + 1],
+                                        value_type_id));
+  }
+  return HandleRuntimeTypeCall(context, node_id, "map_of", args);
 }
 
 auto HandleParseNode(Context& context, Parse::GoZeroValueId node_id) -> bool {

@@ -10,6 +10,7 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSet.h"
@@ -62,7 +63,10 @@ class GoLikeParser {
   auto File() -> void;
 
   // Expression hooks; see golike.h. Each parses at the current position.
-  auto CompositeLiteral() -> void;
+  // `T{...}` at `type`; with `open`, the `{` of a literal whose type is
+  // elided, as in `[]T{{1, 2}}`.
+  auto CompositeLiteral(TokenIndex type = TokenIndex::None,
+                        TokenIndex open = TokenIndex::None) -> void;
   auto TypePrimary() -> bool;
   auto SliceExpr() -> void;
   // Returns whether `name` is a variable captured by the function literal
@@ -251,8 +255,17 @@ class GoLikeParser {
   //
   // The literal itself becomes `golike_closureN.Make(&x)`.
   auto Hoist(TokenIndex fn) -> void;
+  // The variables the tokens in `[fn, body_close)` use from the enclosing
+  // function.
   auto FindCaptures(TokenIndex fn, TokenIndex body_close)
       -> llvm::SmallVector<Capture>;
+  // Adds a class for a function value, as `Hoist` describes, whose `call`
+  // body `parse_body` parses. Returns the name of the class.
+  auto ClosureClass(TokenIndex anchor, llvm::ArrayRef<FuncParam> params,
+                    TokenRange result, llvm::ArrayRef<Capture> captures,
+                    TokenIndex body, TokenIndex body_close,
+                    llvm::function_ref<auto()->void> parse_body) -> TokenIndex;
+  auto Defer() -> void;
   // Adds `typeof(x)` or `typeof(x)*` for a capture.
   auto CaptureType(const Capture& capture, TokenIndex anchor) -> void;
 
@@ -353,8 +366,26 @@ auto GoLikeParser::FindStatementEnd(TokenIndex t) -> TokenIndex {
 }
 
 auto GoLikeParser::FindBlockStart(TokenIndex t) -> TokenIndex {
+  TokenIndex start = t;
   while (!KindAt(t).IsOneOf({TokenKind::OpenCurlyBrace,
                              TokenKind::CloseCurlyBrace, TokenKind::FileEnd})) {
+    // A slice or map literal, `[]T{...}` or `map[K]V{...}`: its `{` isn't the
+    // block. A `[` starts a type where an operand can start.
+    bool starts_type =
+        (KindAt(t) == TokenKind::OpenSquareBracket &&
+         (t == start || IsIdent(Prev(t), "range") ||
+          !KindAt(Prev(t)).IsOneOf(
+              {TokenKind::Identifier, TokenKind::CloseParen,
+               TokenKind::CloseSquareBracket, TokenKind::CloseCurlyBrace,
+               TokenKind::StringLiteral}))) ||
+        (IsIdent(t, "map") && KindAt(Next(t)) == TokenKind::OpenSquareBracket);
+    if (starts_type) {
+      TokenIndex after = SkipType(t);
+      if (KindAt(after) == TokenKind::OpenCurlyBrace) {
+        t = Skip(after);
+        continue;
+      }
+    }
     if (KindAt(t) == TokenKind::OpenParen ||
         KindAt(t) == TokenKind::OpenSquareBracket) {
       t = Skip(t);
@@ -1268,6 +1299,10 @@ auto GoLikeParser::Statement() -> void {
     Switch();
     return;
   }
+  if (IsIdent(Pos(), "defer")) {
+    Defer();
+    return;
+  }
   switch (Kind()) {
     case TokenKind::Var:
     case TokenKind::Const:
@@ -1318,7 +1353,7 @@ auto GoLikeParser::Statement() -> void {
     }
     default: {
       for (llvm::StringRef keyword :
-           {"select", "defer", "goto", "fallthrough"}) {
+           {"select", "goto", "fallthrough"}) {
         if (IsIdent(Pos(), keyword)) {
           Diagnose(Pos(),
                    llvm::formatv("`{0}` is not supported yet", keyword).str());
@@ -1673,15 +1708,20 @@ auto GoLikeParser::RangeFor(TokenIndex for_token, TokenRange header,
 // Expressions
 // ---------------------------------------------------------------------------
 
-auto GoLikeParser::CompositeLiteral() -> void {
+auto GoLikeParser::CompositeLiteral(TokenIndex type, TokenIndex open)
+    -> void {
   // `T{f: v, ...}` or `T{v, ...}` is a struct literal converted to `T`. For a
   // struct declared in this file, the fields are put in declaration order and
   // missing ones get their zero value. The literal comes first in the tree.
-  TokenIndex type = Pos();
-  TokenIndex open = Next(type);
-  if (KindAt(open) == TokenKind::OpenSquareBracket) {
-    // `G[T]{}`.
-    open = Next(Match(open));
+  if (!type.has_value()) {
+    type = Pos();
+  }
+  if (!open.has_value()) {
+    open = Next(type);
+    if (KindAt(open) == TokenKind::OpenSquareBracket) {
+      // `G[T]{}`.
+      open = Next(Match(open));
+    }
   }
   TokenIndex close = Match(open);
   int outer_no_composite = context_.golike_no_composite_literal();
@@ -1864,14 +1904,67 @@ auto GoLikeParser::TypePrimary() -> bool {
     return true;
   }
 
+  // `[]T{a, b}` or `map[K]V{k: v}` with elements. Unlike `T{`, these are
+  // literals even in an `if` or `for` header, as in Go.
+  TokenIndex type_end = SkipType(start);
+  if (KindAt(type_end) == TokenKind::OpenCurlyBrace &&
+      KindAt(Next(type_end)) != TokenKind::CloseCurlyBrace) {
+    TokenIndex brace = type_end;
+    TokenIndex close = Match(brace);
+    auto elements = SplitCommas({.begin = Next(brace), .end = close});
+    if (!elements.empty() && elements.back().empty()) {
+      elements.pop_back();
+    }
+    context_.golike_no_composite_literal() = 0;
+    // An element `{...}` has the element type elided.
+    auto element = [&](TokenRange range, TokenRange element_type) {
+      if (KindAt(range.begin) == TokenKind::OpenCurlyBrace &&
+          Next(element_type.begin) == element_type.end &&
+          KindAt(element_type.begin) == TokenKind::Identifier) {
+        TokenIndex saved = Pos();
+        CompositeLiteral(element_type.begin, range.begin);
+        MoveTo(saved);
+      } else {
+        ExprAt(range);
+      }
+    };
+    if (is_slice_type) {
+      // A slice literal owns its elements: it's a `Vec[T]`.
+      TokenIndex open = start;
+      TokenRange element_type = {.begin = Next(Match(open)), .end = type_end};
+      Add(NodeKind::GoArrayLiteralStart, open);
+      TypeAt(element_type);
+      for (auto e : elements) {
+        element(e, element_type);
+      }
+      Add(NodeKind::GoArrayLiteral, close);
+    } else {
+      TokenIndex open = Next(start);
+      TokenRange key_type = {.begin = Next(open), .end = Match(open)};
+      TokenRange value_type = {.begin = Next(Match(open)), .end = type_end};
+      Add(NodeKind::GoMapLiteralStart, start);
+      TypeAt(key_type);
+      TypeAt(value_type);
+      for (auto e : elements) {
+        TokenIndex colon = FindTopLevel(e, TokenKind::Colon);
+        if (colon == e.end) {
+          Diagnose(e.begin, "expected `key: value` in a map literal");
+          continue;
+        }
+        element({.begin = e.begin, .end = colon}, key_type);
+        element({.begin = Next(colon), .end = e.end}, value_type);
+      }
+      Add(NodeKind::GoMapLiteral, close);
+    }
+    context_.golike_no_composite_literal() = outer_no_composite;
+    MoveTo(Next(close));
+    return true;
+  }
+
   Type();
-  if (Kind() == TokenKind::OpenCurlyBrace && outer_no_composite == 0) {
+  if (Kind() == TokenKind::OpenCurlyBrace) {
     // `[]T{}` or `map[K]V{}`.
     TokenIndex brace = Consume();
-    if (Kind() != TokenKind::CloseCurlyBrace) {
-      Diagnose(brace, "slice and map literals with elements are not supported "
-                      "yet");
-    }
     MoveTo(Next(Match(brace)));
     Add(NodeKind::GoZeroValue, brace);
   }
@@ -2164,7 +2257,21 @@ auto GoLikeParser::Hoist(TokenIndex fn) -> void {
     }
   }
   auto captures = FindCaptures(fn, body_close);
-  TokenIndex a = fn;
+  TokenIndex name = ClosureClass(fn, params, result, captures, body, body_close,
+                                 [&] {
+                                   MoveTo(Next(body));
+                                   StatementList();
+                                 });
+  closures_[fn.index] = {
+      .name = name, .captures = captures, .body_close = body_close};
+}
+
+auto GoLikeParser::ClosureClass(TokenIndex a, llvm::ArrayRef<FuncParam> params,
+                                TokenRange result,
+                                llvm::ArrayRef<Capture> captures,
+                                TokenIndex body, TokenIndex body_close,
+                                llvm::function_ref<auto()->void> parse_body)
+    -> TokenIndex {
   TokenIndex name =
       FreshIdent(llvm::formatv("golike_closure{0}", next_closure_++).str(), a);
   auto field_name = [](size_t i) { return llvm::formatv("c{0}", i).str(); };
@@ -2243,7 +2350,7 @@ auto GoLikeParser::Hoist(TokenIndex fn) -> void {
   Add(NodeKind::FunctionIntroducer, Fresh(TokenKind::Fn, a));
   Add(NodeKind::OverrideModifier, Fresh(TokenKind::Override, a));
   Add(NodeKind::IdentifierNameMaybeBeforeSignature, FreshIdent("call", a));
-  Add(NodeKind::ExplicitParamListStart, open);
+  Add(NodeKind::ExplicitParamListStart, Fresh(TokenKind::OpenParen, a));
   TokenIndex self = Fresh(TokenKind::SelfValueIdentifier, a);
   Add(NodeKind::SelfValueName, self);
   Add(NodeKind::SelfBindingPattern, self);
@@ -2254,7 +2361,7 @@ auto GoLikeParser::Hoist(TokenIndex fn) -> void {
     TypeAt(param.type);
     Add(NodeKind::LetBindingPattern, param.name);
   }
-  Add(NodeKind::ExplicitParamList, close);
+  Add(NodeKind::ExplicitParamList, Fresh(TokenKind::CloseParen, a));
   if (!result.empty()) {
     TypeAt(result);
     Add(NodeKind::ReturnType, Fresh(TokenKind::MinusGreater, a));
@@ -2283,8 +2390,7 @@ auto GoLikeParser::Hoist(TokenIndex fn) -> void {
     // Parameters are values, which a nested literal must copy.
     Declare(param.name, /*by_value=*/true);
   }
-  MoveTo(Next(body));
-  StatementList();
+  parse_body();
   PopScope();
 
   loop_depth_ = outer_loop_depth;
@@ -2297,8 +2403,98 @@ auto GoLikeParser::Hoist(TokenIndex fn) -> void {
   context_.PopAndDiscardState();
   context_.PopAndDiscardState();
   Add(NodeKind::ClassDefinition, Fresh(TokenKind::CloseCurlyBrace, a));
-  closures_[fn.index] = {
-      .name = name, .captures = captures, .body_close = body_close};
+  return name;
+}
+
+auto GoLikeParser::Defer() -> void {
+  // `defer f(a)` declares a `golike.Defer` variable holding a function value
+  // that makes the call; its destructor makes it, at the end of the function,
+  // in reverse order. Like Go, the arguments are evaluated at the `defer`:
+  // they're copied into the function value. The callee itself, such as the
+  // `c` of `c.Close()`, is borrowed. `defer func() { ... }()` uses the
+  // literal, whose captures are borrowed.
+  TokenIndex defer = Consume();
+  TokenIndex end = FindStatementEnd(Pos());
+  TokenRange call = {.begin = Pos(), .end = end};
+  if (scopes_.size() != 1) {
+    Diagnose(defer, "`defer` inside a block is not supported yet");
+  }
+  if (call.empty() || KindAt(Prev(end)) != TokenKind::CloseParen) {
+    Diagnose(defer, "expected a call after `defer`");
+    MoveTo(end);
+    ConsumeSemi();
+    return;
+  }
+  TokenIndex args_open = tokens().GetMatchedOpeningToken(Prev(end));
+
+  auto add_runtime_name = [&] {
+    Add(NodeKind::CppNameExpr, Fresh(TokenKind::Cpp, defer));
+    MemberAccess("golike", defer);
+    MemberAccess("Defer", defer);
+  };
+  TokenIndex var = Fresh(TokenKind::Var, defer);
+  TokenIndex name =
+      FreshIdent(llvm::formatv("golike_defer{0}", next_temp_++).str(), defer);
+
+  bool is_literal_call = KindAt(call.begin) == TokenKind::Fn &&
+                         closures_.contains(call.begin.index) &&
+                         Next(closures_[call.begin.index].body_close) ==
+                             args_open &&
+                         Next(args_open) == Prev(end);
+  TokenIndex closure = TokenIndex::None;
+  llvm::SmallVector<Capture> captures;
+  if (!is_literal_call) {
+    // Copy what the arguments use; borrow what the callee uses.
+    auto callee = FindCaptures(call.begin, args_open);
+    captures = FindCaptures(args_open, end);
+    for (auto& capture : captures) {
+      capture.by_value = true;
+    }
+    for (const auto& capture : callee) {
+      if (!llvm::any_of(captures, [&](const Capture& c) {
+            return c.name == capture.name;
+          })) {
+        captures.push_back(capture);
+      }
+    }
+    closure = ClosureClass(defer, {}, {.begin = defer, .end = defer}, captures,
+                           Fresh(TokenKind::OpenCurlyBrace, defer),
+                           Fresh(TokenKind::CloseCurlyBrace, defer), [&] {
+                             MoveTo(call.begin);
+                             SimpleStatement(end);
+                           });
+  }
+
+  Add(NodeKind::VariableIntroducer, var);
+  Add(NodeKind::IdentifierNameNotBeforeSignature, name);
+  Add(NodeKind::BindingPatternTypeStart, Fresh(TokenKind::Colon, defer));
+  add_runtime_name();
+  Add(NodeKind::VarBindingPattern, Fresh(TokenKind::Colon, defer));
+  Add(NodeKind::VariablePattern, var);
+  Add(NodeKind::VariableInitializer, Fresh(TokenKind::Equal, defer));
+  add_runtime_name();
+  Add(NodeKind::CallExprStart, Fresh(TokenKind::OpenParen, defer));
+  if (is_literal_call) {
+    ExprAt({.begin = call.begin, .end = args_open});
+  } else {
+    NameExpr(closure);
+    MemberAccess("Make", defer);
+    Add(NodeKind::CallExprStart, Fresh(TokenKind::OpenParen, defer));
+    for (auto [i, capture] : llvm::enumerate(captures)) {
+      if (i > 0) {
+        Add(NodeKind::TupleLiteralComma, Fresh(TokenKind::Comma, defer));
+      }
+      CapturedName(capture.name, defer);
+      if (!capture.by_value) {
+        Add(NodeKind::PrefixOperatorAmp, Fresh(TokenKind::Amp, defer));
+      }
+    }
+    Add(NodeKind::CallExpr, Fresh(TokenKind::CloseParen, defer));
+  }
+  Add(NodeKind::CallExpr, Fresh(TokenKind::CloseParen, defer));
+  Add(NodeKind::VariableDecl, Fresh(TokenKind::Semi, defer));
+  MoveTo(end);
+  ConsumeSemi();
 }
 
 // ---------------------------------------------------------------------------

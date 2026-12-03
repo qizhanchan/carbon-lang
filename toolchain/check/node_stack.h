@@ -480,6 +480,7 @@ class NodeStack {
       case Parse::NodeKind::RuntimeBindingName:
       case Parse::NodeKind::ReturnStatementStart:
       case Parse::NodeKind::GoArrayLiteralStart:
+      case Parse::NodeKind::GoMapLiteralStart:
       case Parse::NodeKind::GoScopeStart:
       case Parse::NodeKind::StructLiteralStart:
       case Parse::NodeKind::StructPatternStart:

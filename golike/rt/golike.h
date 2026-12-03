@@ -360,6 +360,24 @@ class Map {
   std::unordered_map<K, V, Hash> m_;
 };
 
+namespace detail {
+template <class K, class V>
+auto map_insert(Map<K, V>& /*m*/) -> void {}
+template <class K, class V, class A, class B, class... R>
+auto map_insert(Map<K, V>& m, const A& k, const B& v, const R&... rest)
+    -> void {
+  m[K(k)] = V(v);
+  map_insert(m, rest...);
+}
+}  // namespace detail
+
+// `map[K]V{k: v, ...}`: the compiler passes an empty map and the pairs.
+template <class K, class V, class... A>
+auto map_of(Map<K, V> m, const A&... pairs) -> Map<K, V> {
+  detail::map_insert(m, pairs...);
+  return m;
+}
+
 // ---------------------------------------------------------------- builtins
 
 template <class T>
@@ -759,6 +777,26 @@ template <class F>
 auto operator!=(const Box<F>* p, nil_t) -> bool {
   return !(p == nil);
 }
+
+// A `defer`red call: the compiler declares one of these, holding a function
+// value that makes the call, and its destructor makes it. Copying moves the
+// call, so it's made once.
+class Defer {
+ public:
+  template <class T,
+            std::enable_if_t<std::is_base_of_v<Proc<>, T>, int> = 0>
+  explicit Defer(const T& f) : f_(f) {}
+  Defer(const Defer& other) : f_(other.f_) { other.f_ = nil; }
+  auto operator=(const Defer&) -> Defer& = delete;
+  ~Defer() {
+    if (f_ != nil) {
+      f_.call();
+    }
+  }
+
+ private:
+  mutable Box<Proc<>> f_;
+};
 
 // `Cell[T]`: a value that can be changed through a read-only borrow
 // (DESIGN.md U5). Atomic, since this runtime runs tasks on threads.

@@ -6,9 +6,11 @@
 #include "toolchain/check/context.h"
 #include "toolchain/check/convert.h"
 #include "toolchain/check/handle.h"
+#include "toolchain/check/golike.h"
 #include "toolchain/check/inst.h"
 #include "toolchain/check/member_access.h"
 #include "toolchain/check/type.h"
+#include "toolchain/check/type_completion.h"
 #include "toolchain/sem_ir/expr_info.h"
 #include "toolchain/sem_ir/inst.h"
 
@@ -32,8 +34,20 @@ auto HandleParseNode(Context& context, Parse::CallExprId node_id) -> bool {
   if (context.tokens().is_golike() && args.size() == 1 &&
       context.insts().Get(callee_id).type_id() == SemIR::TypeType::TypeId) {
     auto type_id = ExprAsType(context, node_id, callee_id).type_id;
-    auto result_id = ConvertForExplicitAs(context, node_id, args.front(),
-                                          type_id, /*unsafe=*/false);
+    auto arg_id = args.front();
+    // `int(f)` truncates a float, which Carbon's `as` doesn't do.
+    auto arg_type_id = context.types().GetUnqualifiedType(
+        context.insts().Get(arg_id).type_id());
+    if (!context.types().GetConstantId(arg_type_id).is_symbolic() &&
+        context.types().Is<SemIR::FloatType>(
+            context.types().GetTransitiveAdaptedType(arg_type_id)) &&
+        !context.types().GetConstantId(type_id).is_symbolic() &&
+        TryToCompleteType(context, type_id, node_id) &&
+        context.types().TryGetIntTypeInfo(type_id)) {
+      arg_id = CallGoLikeRuntime(context, node_id, "float_to_int", {arg_id});
+    }
+    auto result_id = ConvertForExplicitAs(context, node_id, arg_id, type_id,
+                                          /*unsafe=*/false);
     context.param_and_arg_refs_stack().PopAndDiscard();
     context.node_stack().Push(node_id, result_id);
     return true;

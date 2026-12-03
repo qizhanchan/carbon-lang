@@ -50,6 +50,15 @@ auto HandleParseNode(Context& context, Parse::TypeOfExprId node_id) -> bool {
   }
   if (context.tokens().is_golike() &&
       context.insts().Get(operand_id).type_id() ==
+          GetSingletonType(context, SemIR::FloatLiteralType::TypeInstId)) {
+    // An untyped float constant gives a variable of type `float64`.
+    auto f64_type_id = context.types().GetTypeIdForTypeInstId(
+        MakeFloatTypeLiteral(context, node_id, context.ints().Add(64)));
+    operand_id =
+        ConvertToValueOfType(context, node_id, operand_id, f64_type_id);
+  }
+  if (context.tokens().is_golike() &&
+      context.insts().Get(operand_id).type_id() ==
           MakeStringType(context, node_id).type_id) {
     // A string constant gives a variable of type `string`.
     auto string_type = ExprAsType(context, node_id,

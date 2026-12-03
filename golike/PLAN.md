@@ -57,6 +57,15 @@
 
 三个 demo 的输出和 `go run main.go` 逐字一致。
 
+之后又加了（`proto/features.gol`）：
+
+- `[]T{a, b}` 和 `map[K]V{k: v}` 字面量，元素可以省略类型（`[]Point{{1, 2}}`）。
+  切片字面量拥有元素，是 `Vec[T]`。
+- `defer f(args)`：生成一个 `golike.Defer` 局部变量，析构时调用。和 Go 一样，参数在
+  `defer` 处求值（复制进函数值），被调用的接收者借用；`defer func() {...}()` 的捕获借用。
+  函数里的局部变量按声明的逆序析构，所以多个 `defer` 是后进先出。暂时只能写在函数最外层。
+- `int(f)` 截断浮点数；`x := 7.9` 的类型是 `float64`。
+
 ## 闭包怎么做的
 
 每个函数字面量在所在语句之前变成一个局部类：
@@ -95,4 +104,4 @@ class golike_closureN {
 - 借用检查、独占规则、`with` 子句（现在只是跳过）
 - 任务现在跑在线程上，`Cell` 用原子变量；DESIGN.md 要求任务固定在一个线程
 - `net.Conn` 的拷贝共享连接，DESIGN.md 要求只能移动
-- 接口（`interface`）、`select`、`defer`、带元素的切片和 map 字面量
+- 接口（`interface`）、`select`、块里的 `defer`、`recover`
