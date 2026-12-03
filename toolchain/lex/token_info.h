@@ -155,6 +155,7 @@ class TokenInfo {
 
  private:
   friend class Lexer;
+  friend class GoLikeRewriter;
 
   static constexpr int PayloadBits = 23;
 

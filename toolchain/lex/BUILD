@@ -194,7 +194,11 @@ cc_fuzz_test(
 
 cc_library(
     name = "lex",
-    srcs = ["lex.cpp"],
+    srcs = [
+        "golike.cpp",
+        "golike.h",
+        "lex.cpp",
+    ],
     hdrs = ["lex.h"],
     deps = [
         ":character_set",

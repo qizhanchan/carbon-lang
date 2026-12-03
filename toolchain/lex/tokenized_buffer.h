@@ -10,6 +10,7 @@
 #include "common/check.h"
 #include "common/ostream.h"
 #include "llvm/ADT/APInt.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/iterator_range.h"
@@ -325,6 +326,7 @@ class TokenizedBuffer : public Printable<TokenizedBuffer> {
 
  private:
   friend class Lexer;
+  friend class GoLikeRewriter;
 
   class SourceLocDiagnosticEmitter : public Diagnostics::Emitter<SourceLoc> {
    public:
@@ -483,6 +485,11 @@ class TokenizedBuffer : public Printable<TokenizedBuffer> {
   // token recovery, this will be extended to be indexable by token indices and
   // contain true for the tokens that were synthesized for recovery.
   llvm::BitVector recovery_tokens_;
+
+  // Spellings of tokens synthesized by the golike rewrite (see `golike.h`),
+  // whose text can't be read back from the source at their byte offset.
+  // Indexed by token index. Empty for Carbon source files.
+  llvm::DenseMap<int32_t, llvm::StringRef> synthesized_spellings_;
 };
 
 inline auto TokenizedBuffer::GetKind(TokenIndex token) const -> TokenKind {

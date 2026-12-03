@@ -24,6 +24,7 @@
 #include "toolchain/base/shared_value_stores.h"
 #include "toolchain/diagnostics/format_providers.h"
 #include "toolchain/lex/character_set.h"
+#include "toolchain/lex/golike.h"
 #include "toolchain/lex/helpers.h"
 #include "toolchain/lex/mismatched_brackets.h"
 #include "toolchain/lex/numeric_literal.h"
@@ -2251,6 +2252,15 @@ auto Lexer::Finalize() -> void {
   // If we had any mismatched brackets, issue diagnostics and fix them.
   if (has_mismatched_brackets_ || !open_groups_.empty()) {
     DiagnoseAndFixMismatchedBrackets();
+  } else if (IsGoLikeFilename(buffer_.source_->filename())) {
+    // Go-style source: rewrite into Carbon tokens. Skipped when brackets were
+    // mismatched, since that is already an error.
+    CARBON_DIAGNOSTIC(GoLikeUnsupported, Error,
+                      "Go-style syntax not supported by this prototype: {0}",
+                      std::string);
+    RewriteGoLikeTokens(buffer_, [&](TokenIndex token, llvm::StringRef msg) {
+      token_emitter_.Emit(token, GoLikeUnsupported, msg.str());
+    });
   }
 
   // Reject source files with so many tokens that we may have exceeded the

@@ -360,9 +360,19 @@ static auto HandleBuiltinCall(FunctionContext& context, SemIR::InstId inst_id,
       llvm::FunctionCallee printf =
           context.llvm_module().getOrInsertFunction("printf", printf_type);
 
-      llvm::Value* format_string = context.printf_int_format_string();
-      llvm::Value* arg_value = context.builder().CreateSExtOrTrunc(
-          context.GetValue(arg_ids[0]), i32_type);
+      llvm::Value* arg_value = context.GetValue(arg_ids[0]);
+      llvm::Value* format_string;
+      if (arg_value->getType()->getIntegerBitWidth() > 32) {
+        // Print wide integers without truncation. The golike prototype's
+        // `int` is 64 bits.
+        format_string =
+            context.builder().CreateGlobalString("%lld\n", "printf.i64.format");
+        arg_value = context.builder().CreateSExtOrTrunc(
+            arg_value, llvm::IntegerType::getInt64Ty(context.llvm_context()));
+      } else {
+        format_string = context.printf_int_format_string();
+        arg_value = context.builder().CreateSExtOrTrunc(arg_value, i32_type);
+      }
       context.SetLocal(inst_id, context.builder().CreateCall(
                                     printf, {format_string, arg_value}));
       return;

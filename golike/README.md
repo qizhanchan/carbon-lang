@@ -3,7 +3,10 @@
 在 Carbon 的设计草稿基础上设计一门 Go 语法风格的语言：Go 的开发效率，
 C/C++ 的生态，Rust 级的内存安全，没有垃圾回收。
 
-目前只有设计文档和纸面 demo，没有编译器。
+设计文档、纸面 demo，加上第一个能跑的编译器原型。
+
+- [proto/](proto/)：原型 0。改过的 Carbon 工具链把 Go 语法的 `.gol` 文件编译成可执行文件，
+  目前只支持整数、函数、`if`、`for`、`var`/`:=`。做法和限制见 [proto/README.md](proto/README.md)。
 
 - [DESIGN.md](DESIGN.md)：设计决定、默认方案、未定项。
 - [demos/FINDINGS.md](demos/FINDINGS.md)：demo 验证的结果和暴露的问题。

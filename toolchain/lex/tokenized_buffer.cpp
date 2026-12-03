@@ -63,6 +63,12 @@ auto TokenizedBuffer::GetEndLoc(TokenIndex token) const
 }
 
 auto TokenizedBuffer::GetTokenText(TokenIndex token) const -> llvm::StringRef {
+  if (!synthesized_spellings_.empty()) {
+    if (auto it = synthesized_spellings_.find(token.index);
+        it != synthesized_spellings_.end()) {
+      return it->second;
+    }
+  }
   const auto& token_info = token_infos_.Get(token);
   llvm::StringRef fixed_spelling = token_info.kind().fixed_spelling();
   if (!fixed_spelling.empty()) {

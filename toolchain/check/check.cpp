@@ -311,7 +311,10 @@ static auto BuildApiMapAndDiagnosePackaging(
       static constexpr llvm::StringLiteral ImplExt = ".impl.carbon";
       bool is_api_with_impl_ext = !is_impl && filename.ends_with(ImplExt);
       auto want_ext = is_impl ? ImplExt : ApiExt;
-      if (is_api_with_impl_ext || !filename.ends_with(want_ext)) {
+      // Go-style (`.gol`) files are always API files.
+      bool is_golike_api = !is_impl && filename.ends_with(".gol");
+      if (!is_golike_api &&
+          (is_api_with_impl_ext || !filename.ends_with(want_ext))) {
         // The diagnostic is about the file rather than anything in it, so
         // there is no range to mark and the hint goes in the message: a label
         // would have no location of its own to be drawn at.
