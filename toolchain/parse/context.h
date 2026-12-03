@@ -395,6 +395,14 @@ class Context {
   auto IsLexicallyValidInfixOperator() -> bool {
     CARBON_CHECK(position_ != end_, "Expected an operator token.");
 
+    // golike: Go's operators don't depend on whitespace. An operator after an
+    // operand is infix.
+    if (tokens().is_golike()) {
+      return position_ != tokens().tokens().begin() &&
+             IsAssumedEndOfOperand(tokens().GetKind(*(position_ - 1))) &&
+             IsPossibleStartOfOperand(tokens().GetKind(*(position_ + 1)));
+    }
+
     bool leading_space = tokens().HasLeadingWhitespace(*position_);
     bool trailing_space = tokens().HasTrailingWhitespace(*position_);
 
@@ -715,6 +723,11 @@ class Context {
     return golike_no_composite_literal_;
   }
 
+  // golike mode: a token at which postfix expression parsing stops, when the
+  // golike parser parses an expression from a range of tokens that's followed
+  // by a postfix-looking token, such as the `m` of `v, ok := m[k]`.
+  auto golike_expr_stop() -> Lex::TokenIndex& { return golike_expr_stop_; }
+
   auto packaging_state() const -> PackagingState { return packaging_state_; }
   auto set_packaging_state(PackagingState packaging_state) -> void {
     packaging_state_ = packaging_state;
@@ -825,6 +838,7 @@ class Context {
 
   IdentifierId golike_receiver_ = IdentifierId::None;
   int golike_no_composite_literal_ = 0;
+  Lex::TokenIndex golike_expr_stop_ = Lex::TokenIndex::None;
 };
 
 }  // namespace Carbon::Parse

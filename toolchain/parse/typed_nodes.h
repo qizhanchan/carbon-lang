@@ -1020,6 +1020,18 @@ struct GoForStatement {
   Lex::TokenIndex token;
 };
 
+// A block statement `{ ... }`.
+using GoScopeStart = LeafNode<NodeKind::GoScopeStart, Lex::TokenIndex>;
+struct GoScope {
+  static constexpr auto Kind =
+      NodeKind::GoScope.Define({.category = NodeCategory::Statement,
+                                .bracketed_by = GoScopeStart::Kind});
+
+  GoScopeStartId start;
+  llvm::SmallVector<AnyStatementId> statements;
+  Lex::TokenIndex token;
+};
+
 // The start of a pack expansion: `...`. This marks the beginning of the
 // expanded region.
 using PackExpansionStart =
@@ -1645,6 +1657,80 @@ struct GoCompositeLiteral {
 
   StructLiteralId literal;
   AnyExprId type;
+  Lex::TokenIndex token;
+};
+
+// golike: `[]T`, a writable view.
+struct GoSliceType {
+  static constexpr auto Kind = NodeKind::GoSliceType.Define(
+      {.category = NodeCategory::Expr, .child_count = 1});
+
+  AnyExprId element;
+  Lex::TokenIndex token;
+};
+
+// golike: `[]const T`, a read-only view.
+struct GoViewType {
+  static constexpr auto Kind = NodeKind::GoViewType.Define(
+      {.category = NodeCategory::Expr, .child_count = 1});
+
+  AnyExprId element;
+  Lex::TokenIndex token;
+};
+
+// golike: `map[K]V`.
+struct GoMapType {
+  static constexpr auto Kind = NodeKind::GoMapType.Define(
+      {.category = NodeCategory::Expr, .child_count = 2});
+
+  AnyExprId key;
+  AnyExprId value;
+  Lex::TokenIndex token;
+};
+
+// golike: `[...]T{a, b}`.
+using GoArrayLiteralStart =
+    LeafNode<NodeKind::GoArrayLiteralStart, Lex::TokenIndex>;
+struct GoArrayLiteral {
+  static constexpr auto Kind = NodeKind::GoArrayLiteral.Define(
+      {.category = NodeCategory::Expr,
+       .bracketed_by = GoArrayLiteralStart::Kind});
+
+  GoArrayLiteralStartId start;
+  // The element type, followed by the elements.
+  llvm::SmallVector<AnyExprId> type_and_elements;
+  Lex::TokenIndex token;
+};
+
+// golike: the zero value of a type, for `T{}` and missing struct fields.
+struct GoZeroValue {
+  static constexpr auto Kind = NodeKind::GoZeroValue.Define(
+      {.category = NodeCategory::Expr, .child_count = 1});
+
+  AnyExprId type;
+  Lex::TokenIndex token;
+};
+
+// golike: element N of a multiple-value expression. The token is an integer
+// literal holding N.
+struct GoTupleElement {
+  static constexpr auto Kind = NodeKind::GoTupleElement.Define(
+      {.category = NodeCategory::Expr, .child_count = 1});
+
+  AnyExprId operand;
+  Lex::IntLiteralTokenIndex token;
+};
+
+// golike: `a[lo:hi]`. A missing high bound is `GoSliceNoBound`.
+using GoSliceNoBound =
+    LeafNode<NodeKind::GoSliceNoBound, Lex::TokenIndex, NodeCategory::Expr>;
+struct GoSliceExpr {
+  static constexpr auto Kind = NodeKind::GoSliceExpr.Define(
+      {.category = NodeCategory::Expr, .child_count = 3});
+
+  AnyExprId operand;
+  AnyExprId low;
+  AnyExprId high;
   Lex::TokenIndex token;
 };
 

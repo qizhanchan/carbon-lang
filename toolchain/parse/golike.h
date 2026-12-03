@@ -34,6 +34,17 @@ auto ParseGoLikeFile(Context& context) -> void;
 auto TryHandleGoLikePrimary(Context& context, Context::State loop_state)
     -> bool;
 
+// Called by the expression parser at the start of a primary expression. Handles
+// Go's prefix type syntax (`[]T`, `[]const T`, `map[K]V`), array literals
+// (`[...]T{...}`, `[]T{...}`), and `make(T, ...)`. Returns false if none of
+// these apply.
+auto TryHandleGoLikeTypePrimary(Context& context, Context::State loop_state)
+    -> bool;
+
+// Called by the expression parser at a postfix `[`. Handles a slice expression
+// `a[lo:hi]`. Returns false for an index expression.
+auto TryHandleGoLikeSlice(Context& context, Context::State loop_state) -> bool;
+
 }  // namespace Carbon::Parse
 
 #endif  // CARBON_TOOLCHAIN_PARSE_GOLIKE_H_

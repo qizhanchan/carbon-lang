@@ -4,6 +4,7 @@
 
 #include "toolchain/check/context.h"
 #include "toolchain/check/convert.h"
+#include "toolchain/check/golike.h"
 #include "toolchain/check/handle.h"
 #include "toolchain/check/inst.h"
 #include "toolchain/check/literal.h"
@@ -35,6 +36,10 @@ auto HandleParseNode(Context& context, Parse::TypeOfExprId node_id) -> bool {
 
   // golike: the parser forms `typeof(e)` as the type of `x := e`. Go gives an
   // untyped integer constant the type `int`, which is `i64`.
+  if (context.tokens().is_golike()) {
+    // A `const T` from a C++ view gives a variable of type `T`.
+    operand_id = GoLikeUnqualified(context, node_id, operand_id);
+  }
   if (context.tokens().is_golike() &&
       context.insts().Get(operand_id).type_id() ==
           GetSingletonType(context, SemIR::IntLiteralType::TypeInstId)) {

@@ -335,6 +335,8 @@ class TokenizedBuffer : public Printable<TokenizedBuffer> {
   auto AddGoLikeIdentifier(llvm::StringRef name, TokenIndex anchor)
       -> TokenIndex;
   auto AddGoLikeIntLiteral(int64_t value, TokenIndex anchor) -> TokenIndex;
+  // A token of a kind with a fixed spelling, such as a keyword or `{`.
+  auto AddGoLikeFixedToken(TokenKind kind, TokenIndex anchor) -> TokenIndex;
 
  private:
   friend class Lexer;

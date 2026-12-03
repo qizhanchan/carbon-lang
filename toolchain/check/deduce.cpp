@@ -9,6 +9,8 @@
 #include "toolchain/check/context.h"
 #include "toolchain/check/convert.h"
 #include "toolchain/check/generic.h"
+#include "toolchain/check/inst.h"
+#include "toolchain/check/name_lookup.h"
 #include "toolchain/check/pattern.h"
 #include "toolchain/check/subst.h"
 #include "toolchain/check/type.h"
@@ -204,6 +206,12 @@ class DeductionContext {
   // Returns whether every generic parameter has a corresponding deduced generic
   // argument. If not, issues a suitable diagnostic.
   auto CheckDeductionIsComplete() -> bool;
+
+  // golike: Carbon can't deduce `T` in a parameter of type `View(T)` from a
+  // C++ class template argument. As a stopgap, a type parameter that's still
+  // undeduced takes the `elem` member type of the first argument that is a
+  // runtime container (`Vec`, `View`, `Slice` in `golike.h`).
+  auto DeduceGoLikeElementTypes(llvm::ArrayRef<SemIR::InstId> arg_ids) -> void;
 
   // Forms a specific corresponding to the deduced generic with the deduced
   // argument list. Must not be called before deduction is complete.
@@ -500,6 +508,48 @@ static auto GetEntityNameForGenericBinding(Context& context,
   }
 }
 
+auto DeductionContext::DeduceGoLikeElementTypes(
+    llvm::ArrayRef<SemIR::InstId> arg_ids) -> void {
+  auto elem_name_id =
+      SemIR::NameId::ForIdentifier(context().identifiers().Add("elem"));
+  SemIR::InstId elem_type_id = SemIR::InstId::None;
+  for (auto arg_id : arg_ids) {
+    auto type_id = context().types().GetUnqualifiedType(
+        context().insts().Get(arg_id).type_id());
+    auto class_type = context().types().TryGetAs<SemIR::ClassType>(type_id);
+    if (!class_type) {
+      continue;
+    }
+    auto scope_id = context().classes().Get(class_type->class_id).scope_id;
+    if (!scope_id.has_value()) {
+      continue;
+    }
+    auto result = LookupQualifiedName(
+        context(), loc_id_, elem_name_id,
+        LookupScope{.name_scope_id = scope_id,
+                    .specific_id = class_type->specific_id,
+                    .self_const_id = SemIR::ConstantId::None},
+        /*required=*/false);
+    if (!result.scope_result.is_found()) {
+      continue;
+    }
+    auto ref_id = BuildNameRef(context(), loc_id_, elem_name_id,
+                               result.scope_result.target_inst_id(),
+                               result.specific_id);
+    elem_type_id = context().constant_values().GetConstantInstId(ref_id);
+    break;
+  }
+  if (!elem_type_id.has_value()) {
+    return;
+  }
+  for (auto& deduced_arg_id : llvm::MutableArrayRef(result_arg_ids_)
+                                  .drop_front(first_deduced_index_.index)) {
+    if (!deduced_arg_id.has_value()) {
+      deduced_arg_id = elem_type_id;
+    }
+  }
+}
+
 auto DeductionContext::CheckDeductionIsComplete() -> bool {
   // Check we deduced an argument value for every parameter, and convert each
   // argument to match the final parameter type after substituting any deduced
@@ -666,7 +716,13 @@ auto DeduceGenericCallArguments(
               default_values))),
       /*want_value=*/false);
 
-  if (!deduction.Deduce() || !deduction.CheckDeductionIsComplete()) {
+  if (!deduction.Deduce()) {
+    return SemIR::SpecificId::None;
+  }
+  if (context.tokens().is_golike()) {
+    deduction.DeduceGoLikeElementTypes(arg_ids);
+  }
+  if (!deduction.CheckDeductionIsComplete()) {
     return SemIR::SpecificId::None;
   }
 

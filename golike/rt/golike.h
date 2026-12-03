@@ -186,6 +186,7 @@ class Slice;
 template <class T>
 class Vec {
  public:
+  using elem = T;
   Vec() = default;
   explicit Vec(int_t n) : v_(static_cast<size_t>(n)) {}
   explicit Vec(std::vector<T> v) : v_(std::move(v)) {}
@@ -221,11 +222,19 @@ class Vec {
 template <class T>
 class View {
  public:
+  using elem = T;
   View() = default;
   View(const T* p, int_t n) : p_(p), n_(n) {}
   // Implicit, as a read-only borrow of a Vec is (DESIGN.md U12).
   View(const Vec<T>& v) : p_(v.data()), n_(v.len()) {}
   View(Slice<T> s);
+  View(nil_t) {}
+  // `[]const byte("...")`: a view of the bytes of a string literal.
+  template <class U = T,
+            std::enable_if_t<std::is_same_v<U, uint8_t>, int> = 0>
+  explicit View(std::string_view s)
+      : p_(reinterpret_cast<const uint8_t*>(s.data())),
+        n_(static_cast<int_t>(s.size())) {}
 
   auto len() const -> int_t { return n_; }
   auto operator[](int_t i) const -> const T& {
@@ -249,8 +258,10 @@ class View {
 template <class T>
 class Slice {
  public:
+  using elem = T;
   Slice() = default;
   Slice(T* p, int_t n) : p_(p), n_(n) {}
+  Slice(nil_t) {}
 
   auto len() const -> int_t { return n_; }
   auto operator[](int_t i) const -> T& {
@@ -344,6 +355,20 @@ auto len(const Map<K, V>& m) -> int_t {
   return m.len();
 }
 
+// A copy of element `i` of a container, for `range` loops, which copy each
+// element as Go does. A function rather than `operator[]` so that it also
+// resolves inside generic functions, and the element is wrapped in a struct
+// to work around a Carbon miscompile of a C++ call returning a dependent
+// scalar type there.
+template <class T>
+struct Elem {
+  T v;
+};
+template <class T>
+auto at(View<T> c, int_t i) -> Elem<T> {
+  return {c[i]};
+}
+
 // `v = append(v, x)`. The compiler passes `v` by value; the result replaces
 // it.
 template <class T>
@@ -352,14 +377,21 @@ auto append(Vec<T> v, T x) -> Vec<T> {
   return v;
 }
 
-template <class T>
-auto copy(Slice<T> dst, View<T> src) -> int_t {
+template <class T, class S>
+auto copy(Slice<T> dst, const S& src) -> int_t {
   int_t n = dst.len() < src.len() ? dst.len() : src.len();
   for (int_t i = 0; i < n; ++i) {
     dst[i] = src[i];
   }
   return n;
 }
+
+template <class K, class V>
+auto delete_(Map<K, V>& m, const K& k) -> void {
+  m.erase(k);
+}
+
+inline auto float_zero() -> double { return 0; }
 
 // Conversions the compiler routes here: `int(f)` and `string(bytes)`.
 inline auto float_to_int(double x) -> int_t { return static_cast<int_t>(x); }

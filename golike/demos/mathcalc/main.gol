@@ -93,7 +93,7 @@ func Solve(a *Matrix, b []float64) (Vec[float64], error) { // [改] 返回拥有
 				p = k
 			}
 		}
-		if math.Abs(a.At(p, i)) < 1e-12 {
+		if math.Abs(a.At(p, i)) < 1.0e-12 {
 			return Vec[float64]{}, ErrSingular // [改]
 		}
 		// Go 原版在这里同时拿两行的可写切片：ri, rp := a.Row(i), a.Row(p)。

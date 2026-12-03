@@ -12,6 +12,7 @@
 #include "toolchain/check/decl_introducer_state.h"
 #include "toolchain/check/handle.h"
 #include "toolchain/check/inst.h"
+#include "toolchain/check/golike.h"
 #include "toolchain/check/interface.h"
 #include "toolchain/check/keyword_modifier_set.h"
 #include "toolchain/check/literal.h"
@@ -238,13 +239,10 @@ static auto MakeDefaultInit(Context& context, Parse::NodeId node_id,
 
   // golike: variables start with Go's zero value rather than unformed.
   if (context.tokens().is_golike()) {
-    auto type_id = context.types().GetTypeIdForTypeInstId(type_inst_id);
-    if (context.types().TryGetIntTypeInfo(type_id)) {
-      auto zero_id = MakeIntLiteral(context, node_id, context.ints().Add(0));
-      return ConvertToValueOfType(context, loc_id, zero_id, type_id);
-    }
-    if (type_id == GetSingletonType(context, SemIR::BoolType::TypeInstId)) {
-      return MakeBoolLiteral(context, loc_id, SemIR::BoolValue::False);
+    auto zero_id = MakeGoLikeZeroValue(
+        context, node_id, context.types().GetTypeIdForTypeInstId(type_inst_id));
+    if (zero_id.has_value()) {
+      return zero_id;
     }
   }
 

@@ -72,6 +72,10 @@ auto HandleExprInPostfix(Context& context) -> void {
   // Continue to the loop state.
   state.kind = StateKind::ExprInPostfixLoop;
 
+  if (context.tokens().is_golike() && TryHandleGoLikeTypePrimary(context, state)) {
+    return;
+  }
+
   // Parses a primary expression, which is either a terminal portion of an
   // expression tree, such as an identifier or literal, or a parenthesized
   // expression.
@@ -304,6 +308,13 @@ auto HandleExprInPostfixLoop(Context& context) -> void {
   // on.
   auto state = context.PopState();
   state.token = *context.position();
+  if (context.tokens().is_golike() &&
+      *context.position() == context.golike_expr_stop()) {
+    if (state.has_error) {
+      context.ReturnErrorOnState();
+    }
+    return;
+  }
   switch (context.PositionKind()) {
     case Lex::TokenKind::Period: {
       context.PushState(state);
@@ -321,6 +332,9 @@ auto HandleExprInPostfixLoop(Context& context) -> void {
       break;
     }
     case Lex::TokenKind::OpenSquareBracket: {
+      if (context.tokens().is_golike() && TryHandleGoLikeSlice(context, state)) {
+        break;
+      }
       context.PushState(state);
       context.PushState(state, StateKind::IndexExpr);
       break;
@@ -495,6 +509,14 @@ auto HandleExprLoopForInfixOperator(Context& context) -> void {
 
 auto HandleExprLoopForPrefixOperator(Context& context) -> void {
   auto state = context.PopState();
+
+  // golike: Go's `&x` is a borrow (DESIGN.md D5). Parameters of pointer type
+  // are Carbon `ref` parameters, so it's Carbon's `ref x`.
+  if (context.tokens().is_golike() &&
+      context.tokens().GetKind(state.token) == Lex::TokenKind::Amp) {
+    state.token =
+        context.tokens().AddGoLikeFixedToken(Lex::TokenKind::Ref, state.token);
+  }
 
   switch (auto token_kind = context.tokens().GetKind(state.token)) {
 #define CARBON_PARSE_NODE_KIND(Name)

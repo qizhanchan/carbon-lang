@@ -5,6 +5,7 @@
 #include <optional>
 
 #include "toolchain/base/kind_switch.h"
+#include "toolchain/check/call.h"
 #include "toolchain/check/context.h"
 #include "toolchain/check/convert.h"
 #include "toolchain/check/handle.h"
@@ -47,6 +48,17 @@ static auto PerformIndexOperator(Context& context, Parse::NodeId node_id,
 auto HandleParseNode(Context& context, Parse::IndexExprId node_id) -> bool {
   auto index_inst_id = context.node_stack().PopExpr();
   auto operand_inst_id = context.node_stack().PopExpr();
+
+  // golike: `G[T]` instantiates a generic type, such as the runtime's
+  // `Vec[T]`, which is a C++ class template.
+  if (context.tokens().is_golike() &&
+      context.types().Is<SemIR::CppTemplateNameType>(
+          context.insts().Get(operand_inst_id).type_id())) {
+    context.node_stack().Push(
+        node_id,
+        PerformCall(context, node_id, operand_inst_id, {index_inst_id}));
+    return true;
+  }
   operand_inst_id = ConvertToValueOrRefExpr(context, operand_inst_id);
   auto operand_type_id = context.insts().Get(operand_inst_id).type_id();
 

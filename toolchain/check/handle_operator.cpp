@@ -4,6 +4,7 @@
 
 #include "toolchain/check/action.h"
 #include "toolchain/check/context.h"
+#include "toolchain/check/golike.h"
 #include "toolchain/check/control_flow.h"
 #include "toolchain/check/convert.h"
 #include "toolchain/check/core_identifier.h"
@@ -36,6 +37,23 @@ static auto HandleBinaryOperator(Context& context,
     -> bool {
   auto rhs_id = context.node_stack().PopExpr();
   auto lhs_id = context.node_stack().PopExpr();
+  if (context.tokens().is_golike()) {
+    auto kind = context.parse_tree().node_kind(expr_node_id);
+    bool is_compound_assign = llvm::is_contained(
+        {Parse::NodeKind::InfixOperatorPlusEqual,
+         Parse::NodeKind::InfixOperatorMinusEqual,
+         Parse::NodeKind::InfixOperatorStarEqual,
+         Parse::NodeKind::InfixOperatorSlashEqual,
+         Parse::NodeKind::InfixOperatorPercentEqual,
+         Parse::NodeKind::InfixOperatorAmpEqual,
+         Parse::NodeKind::InfixOperatorPipeEqual,
+         Parse::NodeKind::InfixOperatorCaretEqual,
+         Parse::NodeKind::InfixOperatorLessLessEqual,
+         Parse::NodeKind::InfixOperatorGreaterGreaterEqual},
+        kind);
+    PrepareGoLikeOperands(context, expr_node_id, lhs_id, rhs_id,
+                          is_compound_assign);
+  }
   // All the `*With` binary operator interfaces take a single argument that is
   // the type of the RHS operand. `as` has different rules and we don't call
   // this function for it.

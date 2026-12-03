@@ -14,30 +14,14 @@ package main
 // CHECK:STDERR:        ╭─┤ fail_unsupported.gol:[[@LINE+8]]:12
 // CHECK:STDERR: ->     │ type Shape interface{}
 // CHECK:STDERR:        ·            ┳━━━━━━━━
-// CHECK:STDERR:        ·            ┗━━┫ error: Go-style syntax not supported by this prototype: only
-// CHECK:STDERR:        ·               ┃        `struct` types are supported yet
+// CHECK:STDERR:        ·            ┗━━┫ error: Go-style syntax not supported by this prototype:
+// CHECK:STDERR:        ·               ┃        interfaces are not supported yet
 // CHECK:STDERR:        ·               ┃        [GoLikeParseUnsupported]
 // CHECK:STDERR:        ╰────
 // CHECK:STDERR:
 type Shape interface{}
 
-// CHECK:STDERR:        ╭─┤ fail_unsupported.gol:[[@LINE+8]]:15
-// CHECK:STDERR: ->     │ func f(a int) (int, int) {
-// CHECK:STDERR:        ·               ┳
-// CHECK:STDERR:        ·               ┗━━┫ error: Go-style syntax not supported by this prototype:
-// CHECK:STDERR:        ·                  ┃        multiple results are not supported yet
-// CHECK:STDERR:        ·                  ┃        [GoLikeParseUnsupported]
-// CHECK:STDERR:        ╰────
-// CHECK:STDERR:
 func f(a int) (int, int) {
-// CHECK:STDERR:        ╭─┤ fail_unsupported.gol:[[@LINE+8]]:11
-// CHECK:STDERR: ->     │         for i := range a {
-// CHECK:STDERR:        ·                  ┳━━━━
-// CHECK:STDERR:        ·                  ┗━━┫ error: Go-style syntax not supported by this prototype:
-// CHECK:STDERR:        ·                     ┃        `range` loops are not supported yet
-// CHECK:STDERR:        ·                     ┃        [GoLikeParseUnsupported]
-// CHECK:STDERR:        ╰────
-// CHECK:STDERR:
 	for i := range a {
 	}
 // CHECK:STDERR:        ╭─┤ fail_unsupported.gol:[[@LINE+8]]:2
@@ -75,9 +59,50 @@ func f(a int) (int, int) {
 // CHECK:STDOUT:   │   │   ├─TupleLiteralComma ','
 // CHECK:STDOUT:   │   │   ├─IntTypeLiteral 'i64'
 // CHECK:STDOUT:   │   │ ╭─TupleLiteral ')'
-// CHECK:STDOUT:   │   ├─ReturnType '(' has_error
-// CHECK:STDOUT:   │ ╭─FunctionDefinitionStart '{' has_error
-// CHECK:STDOUT:   │ ├─InvalidParse 'for' has_error
+// CHECK:STDOUT:   │   ├─ReturnType '('
+// CHECK:STDOUT:   │ ╭─FunctionDefinitionStart '{'
+// CHECK:STDOUT:   │ │ ╭─GoScopeStart 'for'
+// CHECK:STDOUT:   │ │ │ ╭─VariableIntroducer 'golike_tmp0'
+// CHECK:STDOUT:   │ │ │ │   ╭─IdentifierNameNotBeforeSignature 'golike_tmp0'
+// CHECK:STDOUT:   │ │ │ │   ├─BindingPatternTypeStart 'golike_tmp0'
+// CHECK:STDOUT:   │ │ │ │   │ ╭─TypeOfExprKeyword 'golike_tmp0'
+// CHECK:STDOUT:   │ │ │ │   │ ├─TypeOfExprOpenParen 'golike_tmp0'
+// CHECK:STDOUT:   │ │ │ │   │ ├─IntLiteral '0'
+// CHECK:STDOUT:   │ │ │ │   ├─TypeOfExpr 'golike_tmp0'
+// CHECK:STDOUT:   │ │ │ │ ╭─VarBindingPattern 'golike_tmp0'
+// CHECK:STDOUT:   │ │ │ ├─VariablePattern 'golike_tmp0'
+// CHECK:STDOUT:   │ │ │ ├─VariableInitializer 'golike_tmp0'
+// CHECK:STDOUT:   │ │ │ ├─IntLiteral '0'
+// CHECK:STDOUT:   │ │ ├─VariableDecl 'golike_tmp0'
+// CHECK:STDOUT:   │ │ │ ╭─GoForStart 'for'
+// CHECK:STDOUT:   │ │ │ │ ╭─GoForConditionStart 'range'
+// CHECK:STDOUT:   │ │ │ │ │ ╭─IdentifierNameExpr 'golike_tmp0'
+// CHECK:STDOUT:   │ │ │ │ │ │   ╭─IdentifierNameExpr 'len'
+// CHECK:STDOUT:   │ │ │ │ │ │ ╭─CallExprStart '('
+// CHECK:STDOUT:   │ │ │ │ │ │ ├─IdentifierNameExpr 'a'
+// CHECK:STDOUT:   │ │ │ │ │ ├─CallExpr ')'
+// CHECK:STDOUT:   │ │ │ │ ├─InfixOperatorLess '<'
+// CHECK:STDOUT:   │ │ │ ├─GoForCondition 'range'
+// CHECK:STDOUT:   │ │ │ │ ╭─CodeBlockStart '{'
+// CHECK:STDOUT:   │ │ │ │ │ ╭─VariableIntroducer 'i'
+// CHECK:STDOUT:   │ │ │ │ │ │   ╭─IdentifierNameNotBeforeSignature 'i'
+// CHECK:STDOUT:   │ │ │ │ │ │   ├─BindingPatternTypeStart 'i'
+// CHECK:STDOUT:   │ │ │ │ │ │   │ ╭─TypeOfExprKeyword 'i'
+// CHECK:STDOUT:   │ │ │ │ │ │   │ ├─TypeOfExprOpenParen 'i'
+// CHECK:STDOUT:   │ │ │ │ │ │   │ ├─IdentifierNameExpr 'golike_tmp0'
+// CHECK:STDOUT:   │ │ │ │ │ │   ├─TypeOfExpr 'i'
+// CHECK:STDOUT:   │ │ │ │ │ │ ╭─VarBindingPattern 'i'
+// CHECK:STDOUT:   │ │ │ │ │ ├─VariablePattern 'i'
+// CHECK:STDOUT:   │ │ │ │ │ ├─VariableInitializer 'i'
+// CHECK:STDOUT:   │ │ │ │ │ ├─IdentifierNameExpr 'golike_tmp0'
+// CHECK:STDOUT:   │ │ │ │ ├─VariableDecl 'i'
+// CHECK:STDOUT:   │ │ │ ├─CodeBlock '}'
+// CHECK:STDOUT:   │ │ │ ├─GoForPostStart '}'
+// CHECK:STDOUT:   │ │ │ │   ╭─IdentifierNameExpr 'golike_tmp0'
+// CHECK:STDOUT:   │ │ │ │ ╭─PrefixOperatorPlusPlus '++'
+// CHECK:STDOUT:   │ │ │ ├─ExprStatement '}'
+// CHECK:STDOUT:   │ │ ├─GoForStatement '}'
+// CHECK:STDOUT:   │ ├─GoScope '}'
 // CHECK:STDOUT:   │ ├─InvalidParse 'switch' has_error
 // CHECK:STDOUT:   │ │ ╭─ReturnStatementStart 'return' has_error
 // CHECK:STDOUT:   │ │ ├─IdentifierNameExpr 'a'

@@ -225,6 +225,14 @@ auto LookupGoLikeRuntimeName(Context& context, SemIR::LocId loc_id,
   if (!golike_scope.has_value()) {
     return not_found;
   }
+  // Go names that are C++ keywords have a trailing `_` in the runtime.
+  if (auto ident = name_id.AsIdentifierId(); ident.has_value()) {
+    auto text = context.identifiers().Get(ident);
+    if (text == "delete" || text == "new") {
+      name_id = SemIR::NameId::ForIdentifier(
+          context.identifiers().Add((text + "_").str()));
+    }
+  }
   return LookupQualifiedName(
       context, loc_id, name_id,
       LookupScope{.name_scope_id = golike_scope,

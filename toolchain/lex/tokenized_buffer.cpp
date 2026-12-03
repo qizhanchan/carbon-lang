@@ -238,6 +238,14 @@ auto TokenizedBuffer::AddGoLikeIntLiteral(int64_t value, TokenIndex anchor)
   return token;
 }
 
+auto TokenizedBuffer::AddGoLikeFixedToken(TokenKind kind, TokenIndex anchor)
+    -> TokenIndex {
+  CARBON_CHECK(!kind.fixed_spelling().empty(), "{0}", kind);
+  return AddPostLexingRecoveryToken(
+      TokenInfo(kind, /*has_leading_space=*/true,
+                token_infos_.Get(anchor).byte_offset()));
+}
+
 auto TokenizedBuffer::AddPostLexingRecoveryToken(TokenInfo info) -> TokenIndex {
   // Only resize once to avoid quadratic behavior if lots of recovery tokens are
   // added.

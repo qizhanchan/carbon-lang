@@ -10,8 +10,12 @@
 #include "toolchain/check/context.h"
 #include "toolchain/check/control_flow.h"
 #include "toolchain/check/convert.h"
+#include "toolchain/check/golike.h"
 #include "toolchain/check/handle.h"
 #include "toolchain/check/inst.h"
+#include "toolchain/check/literal.h"
+#include "toolchain/check/member_access.h"
+#include "toolchain/check/call.h"
 #include "toolchain/check/type.h"
 
 namespace Carbon::Check {
@@ -124,15 +128,154 @@ auto HandleParseNode(Context& context, Parse::GoForStatementId node_id)
   return true;
 }
 
-// `T{f: v}` is the struct literal `{.f = v}` converted to `T` with `as`.
+// `T{f: v}` is the struct literal `{.f = v}` converted to `T`.
 auto HandleParseNode(Context& context, Parse::GoCompositeLiteralId node_id)
     -> bool {
   auto [type_node, type_id] = context.node_stack().PopExprWithNodeId();
   auto literal_id = context.node_stack().PopExpr();
   auto type = ExprAsType(context, type_node, type_id).type_id;
+  // An implicit conversion: an explicit `as` from a struct literal builds
+  // invalid SemIR when the class has a field of C++ class type.
   context.node_stack().Push(
-      node_id, ConvertForExplicitAs(context, node_id, literal_id, type,
-                                    /*unsafe=*/false));
+      node_id, ConvertToValueOfType(context, node_id, literal_id, type));
+  return true;
+}
+
+// Types: `[]T` is `Cpp.golike.Slice(T)`, `[]const T` is `Cpp.golike.View(T)`,
+// `map[K]V` is `Cpp.golike.Map(K, V)`.
+
+static auto HandleRuntimeTypeCall(Context& context, Parse::NodeId node_id,
+                                  llvm::StringRef name,
+                                  llvm::ArrayRef<SemIR::InstId> args) -> bool {
+  context.node_stack().Push(node_id,
+                            CallGoLikeRuntime(context, node_id, name, args));
+  return true;
+}
+
+auto HandleParseNode(Context& context, Parse::GoSliceTypeId node_id) -> bool {
+  auto element_id = context.node_stack().PopExpr();
+  return HandleRuntimeTypeCall(context, node_id, "Slice", {element_id});
+}
+
+auto HandleParseNode(Context& context, Parse::GoViewTypeId node_id) -> bool {
+  auto element_id = context.node_stack().PopExpr();
+  return HandleRuntimeTypeCall(context, node_id, "View", {element_id});
+}
+
+auto HandleParseNode(Context& context, Parse::GoMapTypeId node_id) -> bool {
+  auto value_id = context.node_stack().PopExpr();
+  auto key_id = context.node_stack().PopExpr();
+  return HandleRuntimeTypeCall(context, node_id, "Map", {key_id, value_id});
+}
+
+// `[...]T{a, b}` is `Cpp.golike.array_of(a as T, b as T)`.
+
+auto HandleParseNode(Context& context, Parse::GoArrayLiteralStartId node_id)
+    -> bool {
+  context.node_stack().Push(node_id);
+  return true;
+}
+
+auto HandleParseNode(Context& context, Parse::GoArrayLiteralId node_id)
+    -> bool {
+  llvm::SmallVector<SemIR::InstId> elements;
+  while (!context.node_stack().PeekIs(Parse::NodeKind::GoArrayLiteralStart)) {
+    elements.push_back(context.node_stack().PopExpr());
+  }
+  context.node_stack()
+      .PopAndDiscardSoloNodeId<Parse::NodeKind::GoArrayLiteralStart>();
+  std::reverse(elements.begin(), elements.end());
+  if (elements.empty()) {
+    context.node_stack().Push(node_id, SemIR::ErrorInst::InstId);
+    return true;
+  }
+  auto type_id = ExprAsType(context, node_id, elements.front()).type_id;
+  elements.erase(elements.begin());
+  for (auto& element : elements) {
+    element = ConvertToValueOfType(context, node_id, element, type_id);
+  }
+  return HandleRuntimeTypeCall(context, node_id, "array_of", elements);
+}
+
+auto HandleParseNode(Context& context, Parse::GoZeroValueId node_id) -> bool {
+  auto [type_node, type_inst_id] = context.node_stack().PopExprWithNodeId();
+  auto type_id = ExprAsType(context, type_node, type_inst_id).type_id;
+  auto zero_id = MakeGoLikeZeroValue(context, node_id, type_id);
+  if (!zero_id.has_value()) {
+    // Anything else, such as a C++ class, uses Carbon's default
+    // initialization, which runs a C++ default constructor.
+    zero_id = MakeDefaultOrUnformedValue(context, node_id, type_id);
+  }
+  context.node_stack().Push(node_id, zero_id);
+  return true;
+}
+
+// Element N of a multiple-value expression: a Carbon tuple from a golike
+// function, or a `Tuple2` with fields `v0`, `v1` from the runtime.
+auto HandleParseNode(Context& context, Parse::GoTupleElementId node_id)
+    -> bool {
+  auto operand_id = context.node_stack().PopExpr();
+  auto int_id =
+      context.tokens().GetIntLiteral(context.parse_tree().node_token(node_id));
+  auto index = context.ints().Get(int_id).getSExtValue();
+  auto operand_type_id = context.insts().Get(operand_id).type_id();
+  if (context.types().Is<SemIR::TupleType>(operand_type_id)) {
+    auto index_id = MakeIntLiteral(context, node_id, int_id);
+    context.node_stack().Push(
+        node_id, PerformTupleAccess(context, node_id, operand_id, index_id));
+    return true;
+  }
+  auto name_id = SemIR::NameId::ForIdentifier(
+      context.identifiers().Add("v" + std::to_string(index)));
+  context.node_stack().Push(
+      node_id, PerformMemberAccess(context, node_id, operand_id, name_id));
+  return true;
+}
+
+// `a[lo:hi]` is `a.slice(lo, hi)`; `a[lo:]` is `a.slice_from(lo)`.
+
+auto HandleParseNode(Context& context, Parse::GoSliceNoBoundId node_id)
+    -> bool {
+  // A placeholder value; `GoSliceExpr` checks for this node.
+  context.node_stack().Push(
+      node_id, MakeIntLiteral(context, node_id, context.ints().Add(0)));
+  return true;
+}
+
+auto HandleParseNode(Context& context, Parse::GoSliceExprId node_id) -> bool {
+  std::optional<SemIR::InstId> high_id;
+  auto [high_node, high_inst_id] = context.node_stack().PopExprWithNodeId();
+  if (context.parse_tree().node_kind(high_node) !=
+      Parse::NodeKind::GoSliceNoBound) {
+    high_id = high_inst_id;
+  }
+  auto low_id = context.node_stack().PopExpr();
+  auto operand_id = context.node_stack().PopExpr();
+
+  llvm::SmallVector<SemIR::InstId> args = {low_id};
+  if (high_id) {
+    args.push_back(*high_id);
+  }
+  auto name_id = SemIR::NameId::ForIdentifier(
+      context.identifiers().Add(high_id ? "slice" : "slice_from"));
+  auto method_id = PerformMemberAccess(context, node_id, operand_id, name_id);
+  context.node_stack().Push(node_id,
+                            PerformCall(context, node_id, method_id, args));
+  return true;
+}
+
+// A block statement.
+
+auto HandleParseNode(Context& context, Parse::GoScopeStartId node_id) -> bool {
+  context.node_stack().Push(node_id);
+  context.scope_stack().PushForSameRegion(ScopeStack::CleanupScopeKind::Owned);
+  return true;
+}
+
+auto HandleParseNode(Context& context, Parse::GoScopeId /*node_id*/) -> bool {
+  AddAndDiscardScopeCleanups(context);
+  context.scope_stack().Pop(/*check_unused=*/true);
+  context.node_stack().PopAndDiscardSoloNodeId<Parse::NodeKind::GoScopeStart>();
   return true;
 }
 
