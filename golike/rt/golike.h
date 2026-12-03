@@ -91,6 +91,9 @@ struct Tuple3 {
 
 // ---------------------------------------------------------------- string
 
+template <class T>
+class View;
+
 // `string`: immutable and reference counted (DESIGN.md D7). Literals are
 // copied once on conversion; a real implementation would point at them.
 class string {
@@ -99,6 +102,8 @@ class string {
   string(std::string_view s)
       : p_(s.empty() ? nullptr : std::make_shared<const std::string>(s)) {}
   string(const char* s) : string(std::string_view(s)) {}
+  // `string(b)` for a byte view `b`: copies the bytes.
+  explicit string(View<uint8_t> b);
   explicit string(std::string&& s)
       : p_(s.empty() ? nullptr
                      : std::make_shared<const std::string>(std::move(s))) {}
@@ -395,6 +400,9 @@ inline auto float_zero() -> double { return 0; }
 
 // Conversions the compiler routes here: `int(f)` and `string(bytes)`.
 inline auto float_to_int(double x) -> int_t { return static_cast<int_t>(x); }
+inline string::string(View<uint8_t> b)
+    : string(std::string_view(reinterpret_cast<const char*>(b.data()),
+                              static_cast<size_t>(b.len()))) {}
 inline auto bytes_to_string(View<uint8_t> b) -> string {
   return string(std::string_view(reinterpret_cast<const char*>(b.data()),
                                  static_cast<size_t>(b.len())));

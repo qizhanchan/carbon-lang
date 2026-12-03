@@ -3,7 +3,9 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 #include "toolchain/check/context.h"
+#include "toolchain/check/convert.h"
 #include "toolchain/check/generic.h"
+#include "toolchain/check/golike.h"
 #include "toolchain/check/handle.h"
 #include "toolchain/check/inst.h"
 #include "toolchain/check/member_access.h"
@@ -139,6 +141,19 @@ auto HandleParseNode(Context& context,
 auto HandleParseNode(Context& context, Parse::IdentifierNameExprId node_id)
     -> bool {
   auto name_id = GetIdentifierAsNameId(context, node_id);
+  if (context.tokens().is_golike() &&
+      context.tokens().GetTokenText(context.parse_tree().node_token(node_id)) ==
+          "nil") {
+    // golike: `nil` is a fresh `nil_t` value rather than a reference to the
+    // runtime's global, which lowering can't put in an aggregate constant
+    // such as the tuple of `return nil, false`.
+    auto nil_type = ExprAsType(context, node_id,
+                               GoLikeRuntimeName(context, node_id, "nil_t"));
+    context.node_stack().Push(
+        node_id,
+        MakeDefaultOrUnformedValue(context, node_id, nil_type.type_id));
+    return true;
+  }
   context.node_stack().Push(node_id,
                             HandleNameAsExpr(context, node_id, name_id));
   return true;

@@ -99,7 +99,7 @@ static auto IsSharedKeyword(TokenKind kind) -> bool {
        TokenKind::Default, TokenKind::Else, TokenKind::For, TokenKind::If,
        TokenKind::Import, TokenKind::Interface, TokenKind::Package,
        TokenKind::Return, TokenKind::Type, TokenKind::Var, TokenKind::True,
-       TokenKind::False, TokenKind::Underscore});
+       TokenKind::False, TokenKind::Underscore, TokenKind::Bool});
 }
 
 // Tokens after which Go inserts a semicolon at the end of a line.

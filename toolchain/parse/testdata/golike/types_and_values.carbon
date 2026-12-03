@@ -61,7 +61,7 @@ func g(v Vec[int]) {
 // CHECK:STDOUT:   │   │   ╭─TupleLiteralStart '('
 // CHECK:STDOUT:   │   │   ├─IntTypeLiteral 'i64'
 // CHECK:STDOUT:   │   │   ├─TupleLiteralComma ','
-// CHECK:STDOUT:   │   │   ├─IdentifierNameExpr 'bool'
+// CHECK:STDOUT:   │   │   ├─BoolTypeLiteral 'bool'
 // CHECK:STDOUT:   │   │ ╭─TupleLiteral ')'
 // CHECK:STDOUT:   │   ├─ReturnType '('
 // CHECK:STDOUT:   │ ╭─FunctionDefinitionStart '{'

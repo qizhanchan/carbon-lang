@@ -2521,6 +2521,12 @@ auto Convert(Context& context, SemIR::LocId loc_id, SemIR::InstId expr_id,
     }
     expr_id = sem_ir.insts().GetAs<SemIR::RefTagExpr>(expr_id).expr_id;
     starting_category = SemIR::GetExprCategory(sem_ir, expr_id);
+  } else if (target.kind == ConversionTarget::RefParam &&
+             context.tokens().is_golike() &&
+             starting_category == SemIR::ExprCategory::DurableRef) {
+    // golike: Go's builtins such as `delete(m, k)` modify an argument that
+    // isn't marked, so a durable reference binds to a `ref` parameter
+    // directly.
   } else if (target.kind == ConversionTarget::RefParam) {
     if (target.diagnose) {
       CARBON_DIAGNOSTIC(RefParamNoRefTag, Error,
