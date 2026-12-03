@@ -24,14 +24,6 @@ type Shape interface{}
 func f(a int) (int, int) {
 	for i := range a {
 	}
-// CHECK:STDERR:        ╭─┤ fail_unsupported.gol:[[@LINE+8]]:2
-// CHECK:STDERR: ->     │         switch a {
-// CHECK:STDERR:        ·         ┳━━━━━
-// CHECK:STDERR:        ·         ┗━━┫ error: Go-style syntax not supported by this prototype: `switch` is
-// CHECK:STDERR:        ·            ┃        not supported yet
-// CHECK:STDERR:        ·            ┃        [GoLikeParseUnsupported]
-// CHECK:STDERR:        ╰────
-// CHECK:STDERR:
 	switch a {
 	}
 	return a
@@ -103,10 +95,9 @@ func f(a int) (int, int) {
 // CHECK:STDOUT:   │ │ │ ├─ExprStatement '}'
 // CHECK:STDOUT:   │ │ ├─GoForStatement '}'
 // CHECK:STDOUT:   │ ├─GoScope '}'
-// CHECK:STDOUT:   │ ├─InvalidParse 'switch' has_error
-// CHECK:STDOUT:   │ │ ╭─ReturnStatementStart 'return' has_error
+// CHECK:STDOUT:   │ │ ╭─ReturnStatementStart 'return'
 // CHECK:STDOUT:   │ │ ├─IdentifierNameExpr 'a'
-// CHECK:STDOUT:   │ ├─ReturnStatement ';' has_error
-// CHECK:STDOUT:   ├─FunctionDefinition '}' has_error
+// CHECK:STDOUT:   │ ├─ReturnStatement ';'
+// CHECK:STDOUT:   ├─FunctionDefinition '}'
 // CHECK:STDOUT:   ├─FileEnd ''
 // CHECK:STDOUT:   (root)

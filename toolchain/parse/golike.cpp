@@ -8,6 +8,7 @@
 #include <string>
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
@@ -37,6 +38,23 @@ struct Field {
   TokenRange type;
 };
 
+// A parameter of a function type or literal. A `*T` parameter stays a
+// pointer: Carbon can't yet override a C++ virtual function that takes a C++
+// class by reference.
+struct FuncParam {
+  TokenIndex name = TokenIndex::None;
+  TokenRange type;
+};
+
+// A variable a function literal captures (DESIGN.md U3), stored in field
+// `c<index>` of the literal's class: a pointer to the variable, or a copy for
+// a variable that can't be borrowed (a value parameter, or a variable declared
+// in a loop body, which Go makes per-iteration).
+struct Capture {
+  std::string name;
+  bool by_value;
+};
+
 class GoLikeParser {
  public:
   explicit GoLikeParser(Context& context) : context_(context) {}
@@ -47,6 +65,13 @@ class GoLikeParser {
   auto CompositeLiteral() -> void;
   auto TypePrimary() -> bool;
   auto SliceExpr() -> void;
+  // Returns whether `name` is a variable captured by the function literal
+  // whose body is being parsed.
+  static auto IsCaptured(llvm::StringRef name) -> bool {
+    return captures_.contains(name);
+  }
+  // Adds the expression for the captured variable `name`.
+  auto CapturedName(llvm::StringRef name, TokenIndex anchor) -> void;
 
  private:
   // --- Tokens ---------------------------------------------------------------
@@ -192,27 +217,96 @@ class GoLikeParser {
   auto MultiAssign(llvm::ArrayRef<TokenRange> lhs, TokenIndex op,
                    TokenRange rhs, bool define) -> void;
   auto Return() -> void;
+  auto Switch() -> void;
+  // Parses the statements in `range` as a block.
+  auto CaseBody(TokenRange range, TokenIndex anchor) -> void;
   auto If() -> void;
   auto For() -> void;
   auto RangeFor(TokenIndex for_token, TokenRange header, TokenIndex range,
                 TokenIndex block) -> void;
 
+  // --- Function types and literals ------------------------------------------
+
+  // Returns the end of the type starting at `t`.
+  auto SkipType(TokenIndex t) -> TokenIndex;
+  // The parameters of a function type or literal in `range`.
+  auto FuncParams(TokenRange range) -> llvm::SmallVector<FuncParam>;
+  // Adds the runtime type of a function value: `Func(R, A...)`, `Proc(A...)`
+  // or `Proc0`. Returns the name of its constructor.
+  auto FuncBase(llvm::ArrayRef<FuncParam> params, TokenRange result,
+                TokenIndex anchor) -> llvm::StringRef;
+  // Parses a function type `func(A...) R` at the current position.
+  auto FuncType() -> void;
+  // Adds the classes of the function literals in `range` before the statement
+  // they're in.
+  auto HoistClosures(TokenRange range) -> void;
+  // Adds the class of the function literal at `fn`:
+  //
+  //   class golike_closureN {
+  //     extend base: Func(R, A...);
+  //     var c0: typeof(x)*;  // or typeof(x) for a copy
+  //     fn Make(c0: typeof(x)*) -> Self { return {.base = ..., .c0 = c0}; }
+  //     override fn call(self, a: A) -> R { body }
+  //   }
+  //
+  // The literal itself becomes `golike_closureN.Make(&x)`.
+  auto Hoist(TokenIndex fn) -> void;
+  auto FindCaptures(TokenIndex fn, TokenIndex body_close)
+      -> llvm::SmallVector<Capture>;
+  // Adds `typeof(x)` or `typeof(x)*` for a capture.
+  auto CaptureType(const Capture& capture, TokenIndex anchor) -> void;
+
   // Go's block scopes, holding the names declared in each, for `a, b := ...`
-  // where `a` is already declared in the same block (an assignment to it).
+  // where `a` is already declared in the same block (an assignment to it), and
+  // for the variables a function literal captures.
+  struct VarInfo {
+    // Whether a function literal must copy it rather than borrow it.
+    bool by_value;
+  };
   auto PushScope() -> void { scopes_.emplace_back(); }
   auto PopScope() -> void { scopes_.pop_back(); }
-  auto Declare(TokenIndex name) -> void {
+  auto Declare(TokenIndex name, bool by_value = false) -> void {
     if (!scopes_.empty()) {
-      scopes_.back().insert(Text(name));
+      scopes_.back()[Text(name)] = {.by_value = by_value || loop_depth_ > 0};
     }
   }
   auto IsDeclaredInBlock(TokenIndex name) -> bool {
     return !scopes_.empty() && scopes_.back().contains(Text(name));
   }
+  auto LookupLocal(llvm::StringRef name) -> const VarInfo* {
+    for (auto& scope : llvm::reverse(scopes_)) {
+      auto it = scope.find(name);
+      if (it != scope.end()) {
+        return &it->second;
+      }
+    }
+    return nullptr;
+  }
 
   Context& context_;
   bool has_error_ = false;
-  llvm::SmallVector<llvm::StringSet<>> scopes_;
+  llvm::SmallVector<llvm::StringMap<VarInfo>> scopes_;
+  // The number of loop bodies around the current position in this function.
+  int loop_depth_ = 0;
+  // The parameters `Params` saw, with whether each is a value binding.
+  llvm::SmallVector<std::pair<TokenIndex, bool>> params_;
+  // The receiver of the method being parsed, and whether it's a value.
+  static inline std::string receiver_name_;
+  static inline bool receiver_by_value_ = false;
+  // The variables captured by the function literal being parsed, by name.
+  struct CaptureField {
+    std::string field;
+    bool by_value;
+  };
+  static inline llvm::StringMap<CaptureField> captures_;
+  // The function literals already hoisted, by the index of their `func`.
+  struct ClosureInfo {
+    TokenIndex name = TokenIndex::None;
+    llvm::SmallVector<Capture> captures;
+    TokenIndex body_close = TokenIndex::None;
+  };
+  static inline llvm::DenseMap<int32_t, ClosureInfo> closures_;
+  static inline int next_closure_ = 0;
   // Shared by all parsers of a file, so that temporaries get distinct names.
   static inline int next_temp_ = 0;
   // The structs declared in the file, by name.
@@ -372,10 +466,25 @@ auto GoLikeParser::Type() -> void {
       return;
     }
     case TokenKind::Star: {
-      // `*T` is Carbon's `T*`.
+      // `*T` is Carbon's `T*`, and `*const T` is `const T*`.
       TokenIndex star = Consume();
-      Type();
+      if (Kind() == TokenKind::Const) {
+        TokenIndex const_token = Consume();
+        Type();
+        Add(NodeKind::PrefixOperatorConst, const_token);
+      } else {
+        Type();
+      }
       Add(NodeKind::PostfixOperatorStar, star);
+      return;
+    }
+    case TokenKind::Fn:
+      FuncType();
+      return;
+    case TokenKind::Const: {
+      TokenIndex const_token = Consume();
+      Type();
+      Add(NodeKind::PrefixOperatorConst, const_token);
       return;
     }
     case TokenKind::OpenParen: {
@@ -456,7 +565,11 @@ auto GoLikeParser::Type() -> void {
 
 auto GoLikeParser::File() -> void {
   next_temp_ = 0;
+  next_closure_ = 0;
   structs_.clear();
+  closures_.clear();
+  captures_.clear();
+  receiver_name_.clear();
   FindStructs();
   while (Kind() != TokenKind::FileEnd) {
     has_error_ = false;
@@ -592,11 +705,21 @@ auto GoLikeParser::Func(bool as_method_decl) -> void {
     return;
   }
   Params(receiver);
+  auto params = params_;
 
+  // `with s from h` says what the result borrows (DESIGN.md U1). The borrow
+  // checker that would use it doesn't exist yet.
+  auto skip_with = [&] {
+    if (IsIdent(Pos(), "with")) {
+      MoveTo(FindBlockStart(Pos()));
+    }
+  };
+  skip_with();
   if (!Kind().IsOneOf({TokenKind::OpenCurlyBrace, TokenKind::Semi,
                        TokenKind::FileEnd})) {
     Result();
   }
+  skip_with();
 
   if (as_method_decl) {
     Add(NodeKind::FunctionDecl, Prev(Pos()));
@@ -613,9 +736,19 @@ auto GoLikeParser::Func(bool as_method_decl) -> void {
   context_.set_golike_receiver(receiver.name.has_value()
                                    ? tokens().GetIdentifier(receiver.name)
                                    : IdentifierId::None);
+  std::string outer_receiver_name = receiver_name_;
+  bool outer_receiver_by_value = receiver_by_value_;
+  receiver_name_ =
+      receiver.name.has_value() ? Text(receiver.name).str() : std::string();
+  receiver_by_value_ = !receiver.star.has_value();
   PushScope();
+  for (auto [name, by_value] : params) {
+    Declare(name, by_value);
+  }
   StatementList();
   PopScope();
+  receiver_name_ = outer_receiver_name;
+  receiver_by_value_ = outer_receiver_by_value;
   context_.set_golike_receiver(outer_receiver);
   context_.AddFunctionDefinition(Consume(), has_error_);
   ConsumeSemi();
@@ -655,6 +788,7 @@ auto GoLikeParser::Params(const Receiver& receiver) -> void {
   TokenIndex close = Match(open);
   Add(NodeKind::ExplicitParamListStart, open);
 
+  params_.clear();
   bool need_comma = false;
   if (receiver.type.has_value()) {
     // The receiver becomes `self`, or `ref self` for a pointer receiver.
@@ -722,6 +856,7 @@ auto GoLikeParser::Params(const Receiver& receiver) -> void {
       Add(NodeKind::RefBindingName, param_type.begin);
       param_type.begin = Next(param_type.begin);
     }
+    params_.push_back({entry.name, !is_ref && !entry.var.has_value()});
     Add(NodeKind::BindingPatternTypeStart, entry.name);
     TypeAt(param_type);
     if (entry.var.has_value() && !is_ref) {
@@ -775,6 +910,15 @@ auto GoLikeParser::TypeDecl() -> void {
     return;
   }
   TokenIndex name = Pos();
+  if (KindAt(Next(name)) == TokenKind::Equal) {
+    // `type A = T` is `alias A = T`.
+    Add(NodeKind::AliasIntroducer, Fresh(TokenKind::Alias, type));
+    Add(NodeKind::IdentifierNameNotBeforeSignature, Consume());
+    Add(NodeKind::AliasInitializer, Consume());
+    Type();
+    Add(NodeKind::Alias, ConsumeSemi());
+    return;
+  }
   if (KindAt(Next(name)) == TokenKind::Interface &&
       KindAt(Next(Next(name))) == TokenKind::OpenCurlyBrace) {
     // A constraint such as `interface { ~int | ~float64 }` is only used by
@@ -899,7 +1043,11 @@ auto GoLikeParser::StructBody(TokenIndex type_name) -> void {
       continue;
     }
     TokenIndex close = Match(Next(t));
-    if (!IsIdent(Prev(close), type_text)) {
+    // A method declaration starts a line, and its name follows the receiver;
+    // anything else is a function type or literal.
+    bool starts_decl = t.index == 0 || KindAt(Prev(t)) == TokenKind::Semi;
+    if (!starts_decl || !IsIdent(Prev(close), type_text) ||
+        KindAt(Next(close)) != TokenKind::Identifier) {
       continue;
     }
     MoveTo(t);
@@ -1103,6 +1251,23 @@ auto GoLikeParser::StatementList() -> void {
 }
 
 auto GoLikeParser::Statement() -> void {
+  // Function literals in the statement become classes declared before it.
+  {
+    TokenIndex scan_end = TokenIndex::None;
+    if (Kind().IsOneOf({TokenKind::If, TokenKind::For}) ||
+        IsIdent(Pos(), "switch")) {
+      scan_end = FindBlockStart(Pos());
+    } else if (Kind() == TokenKind::OpenCurlyBrace) {
+      scan_end = Pos();
+    } else {
+      scan_end = FindStatementEnd(Pos());
+    }
+    HoistClosures({.begin = Pos(), .end = scan_end});
+  }
+  if (IsIdent(Pos(), "switch")) {
+    Switch();
+    return;
+  }
   switch (Kind()) {
     case TokenKind::Var:
     case TokenKind::Const:
@@ -1153,7 +1318,7 @@ auto GoLikeParser::Statement() -> void {
     }
     default: {
       for (llvm::StringRef keyword :
-           {"switch", "select", "defer", "goto", "fallthrough"}) {
+           {"select", "defer", "goto", "fallthrough"}) {
         if (IsIdent(Pos(), keyword)) {
           Diagnose(Pos(),
                    llvm::formatv("`{0}` is not supported yet", keyword).str());
@@ -1398,7 +1563,9 @@ auto GoLikeParser::For() -> void {
   Add(NodeKind::GoForCondition, Prev(cond.end));
 
   MoveTo(block);
+  ++loop_depth_;
   Block();
+  --loop_depth_;
   TokenIndex after = Pos();
 
   Add(NodeKind::GoForPostStart, post.begin);
@@ -1466,6 +1633,7 @@ auto GoLikeParser::RangeFor(TokenIndex for_token, TokenRange header,
   MoveTo(block);
   Add(NodeKind::CodeBlockStart, Consume());
   PushScope();
+  ++loop_depth_;
   if (auto k = named(0)) {
     VarFrom(*k, [&] { NameExpr(index); });
   }
@@ -1486,6 +1654,7 @@ auto GoLikeParser::RangeFor(TokenIndex for_token, TokenRange header,
   }
   --context_.golike_no_composite_literal();
   StatementList();
+  --loop_depth_;
   PopScope();
   TokenIndex close = Consume();
   Add(NodeKind::CodeBlock, close);
@@ -1621,6 +1790,31 @@ auto GoLikeParser::CompositeLiteral() -> void {
 
 auto GoLikeParser::TypePrimary() -> bool {
   TokenIndex start = Pos();
+  if (Kind() == TokenKind::Fn) {
+    // A function literal, already hoisted: `golike_closureN.Make(&x, ...)`.
+    auto it = closures_.find(start.index);
+    if (it == closures_.end()) {
+      return false;
+    }
+    const auto& info = it->second;
+    NameExpr(info.name);
+    MemberAccess("Make", start);
+    Add(NodeKind::CallExprStart, Fresh(TokenKind::OpenParen, start));
+    bool first = true;
+    for (const auto& capture : info.captures) {
+      if (!first) {
+        Add(NodeKind::TupleLiteralComma, Fresh(TokenKind::Comma, start));
+      }
+      first = false;
+      CapturedName(capture.name, start);
+      if (!capture.by_value) {
+        Add(NodeKind::PrefixOperatorAmp, Fresh(TokenKind::Amp, start));
+      }
+    }
+    Add(NodeKind::CallExpr, Fresh(TokenKind::CloseParen, start));
+    MoveTo(Next(info.body_close));
+    return true;
+  }
   if (IsIdent(start, "make") &&
       context_.PositionIs(TokenKind::OpenParen, Lookahead::NextToken)) {
     // `make(T, args...)` is `T(args...)`: a conversion, which the checker
@@ -1706,11 +1900,551 @@ auto GoLikeParser::SliceExpr() -> void {
   MoveTo(Next(close));
 }
 
+// ---------------------------------------------------------------------------
+// Function types and literals
+// ---------------------------------------------------------------------------
+
+auto GoLikeParser::SkipType(TokenIndex t) -> TokenIndex {
+  switch (KindAt(t)) {
+    case TokenKind::OpenSquareBracket:
+      return SkipType(Skip(t));
+    case TokenKind::Star:
+    case TokenKind::Const:
+      return SkipType(Next(t));
+    case TokenKind::OpenParen:
+      return Skip(t);
+    case TokenKind::Fn: {
+      TokenIndex after = Skip(Next(t));
+      if (KindAt(after).IsOneOf({TokenKind::Identifier, TokenKind::Star,
+                                 TokenKind::OpenSquareBracket,
+                                 TokenKind::OpenParen, TokenKind::Fn,
+                                 TokenKind::Bool}) ||
+          KindAt(after).is_sized_type_literal()) {
+        return SkipType(after);
+      }
+      return after;
+    }
+    case TokenKind::Identifier: {
+      if (IsIdent(t, "map") && KindAt(Next(t)) == TokenKind::OpenSquareBracket) {
+        return SkipType(Skip(Next(t)));
+      }
+      t = Next(t);
+      while (KindAt(t) == TokenKind::Period &&
+             KindAt(Next(t)) == TokenKind::Identifier) {
+        t = Next(Next(t));
+      }
+      if (KindAt(t) == TokenKind::OpenSquareBracket) {
+        t = Skip(t);
+      }
+      return t;
+    }
+    default:
+      return Next(t);
+  }
+}
+
+auto GoLikeParser::FuncParams(TokenRange range)
+    -> llvm::SmallVector<FuncParam> {
+  llvm::SmallVector<FuncParam> params;
+  auto parts = SplitCommas(range);
+  // The parameters are named if any part is `name Type`.
+  bool named = false;
+  for (auto part : parts) {
+    TokenIndex t = part.begin;
+    if (KindAt(t) == TokenKind::Var) {
+      t = Next(t);
+    }
+    named |= KindAt(t) == TokenKind::Identifier && Next(t) < part.end &&
+             !KindAt(Next(t)).IsOneOf(
+                 {TokenKind::Period, TokenKind::OpenSquareBracket});
+  }
+  for (auto part : parts) {
+    FuncParam param = {.type = part};
+    if (KindAt(param.type.begin) == TokenKind::Var) {
+      param.type.begin = Next(param.type.begin);
+    }
+    if (named) {
+      param.name = param.type.begin;
+      param.type.begin = Next(param.type.begin);
+    }
+    params.push_back(param);
+  }
+  // In `a, b T`, `a` takes its type from the next parameter that has one.
+  TokenRange type;
+  for (auto& param : llvm::reverse(params)) {
+    if (!param.type.empty()) {
+      type = param.type;
+    } else {
+      param.type = type;
+    }
+  }
+  return params;
+}
+
+auto GoLikeParser::FuncBase(llvm::ArrayRef<FuncParam> params, TokenRange result,
+                            TokenIndex anchor) -> llvm::StringRef {
+  // Qualified, since inside the class, `Func` names its base.
+  auto runtime_name = [&](llvm::StringRef name) {
+    Add(NodeKind::CppNameExpr, Fresh(TokenKind::Cpp, anchor));
+    MemberAccess("golike", anchor);
+    MemberAccess(name, anchor);
+  };
+  if (params.empty() && result.empty()) {
+    runtime_name("Proc0");
+    return "Proc";
+  }
+  llvm::StringRef name = result.empty() ? "Proc" : "Func";
+  runtime_name(name);
+  Add(NodeKind::CallExprStart, Fresh(TokenKind::OpenParen, anchor));
+  bool first = true;
+  if (!result.empty()) {
+    TypeAt(result);
+    first = false;
+  }
+  for (const auto& param : params) {
+    if (!first) {
+      Add(NodeKind::TupleLiteralComma, Fresh(TokenKind::Comma, anchor));
+    }
+    first = false;
+    if (param.type.empty()) {
+      Diagnose(anchor, "parameter is missing a type");
+      continue;
+    }
+    TypeAt(param.type);
+  }
+  Add(NodeKind::CallExpr, Fresh(TokenKind::CloseParen, anchor));
+  return name;
+}
+
+auto GoLikeParser::FuncType() -> void {
+  TokenIndex fn = Consume();
+  if (Kind() != TokenKind::OpenParen) {
+    Diagnose(Pos(), "expected `(` after `func`");
+    context_.AddInvalidParse(fn);
+    return;
+  }
+  TokenIndex open = Pos();
+  TokenIndex close = Match(open);
+  TokenIndex end = SkipType(fn);
+  TokenRange result = {.begin = Next(close), .end = end};
+  FuncBase(FuncParams({.begin = Next(open), .end = close}), result, fn);
+  MoveTo(end);
+}
+
+auto GoLikeParser::HoistClosures(TokenRange range) -> void {
+  for (TokenIndex t = range.begin; t < range.end;) {
+    if (KindAt(t) == TokenKind::Fn &&
+        KindAt(Next(t)) == TokenKind::OpenParen) {
+      TokenIndex close = Match(Next(t));
+      TokenIndex body = FindBlockStart(Next(close));
+      bool is_literal = KindAt(body) == TokenKind::OpenCurlyBrace;
+      for (TokenIndex u = Next(close); is_literal && u < body; u = Skip(u)) {
+        is_literal = !KindAt(u).IsOneOf({TokenKind::Equal, TokenKind::ColonEqual,
+                                         TokenKind::Comma, TokenKind::Semi});
+      }
+      if (is_literal) {
+        TokenIndex saved = Pos();
+        Hoist(t);
+        MoveTo(saved);
+        t = Next(Match(body));
+        continue;
+      }
+    }
+    t = Next(t);
+  }
+}
+
+auto GoLikeParser::FindCaptures(TokenIndex fn, TokenIndex body_close)
+    -> llvm::SmallVector<Capture> {
+  // The names declared inside the literal, including in nested literals.
+  llvm::StringSet<> inner;
+  for (TokenIndex t = fn; t < body_close; t = Next(t)) {
+    if (KindAt(t) == TokenKind::Fn && KindAt(Next(t)) == TokenKind::OpenParen) {
+      for (const auto& param :
+           FuncParams({.begin = Next(Next(t)), .end = Match(Next(t))})) {
+        if (param.name.has_value()) {
+          inner.insert(Text(param.name));
+        }
+      }
+    } else if (KindAt(t) == TokenKind::ColonEqual) {
+      for (TokenIndex u = Prev(t); KindAt(u) == TokenKind::Identifier;) {
+        inner.insert(Text(u));
+        if (KindAt(Prev(u)) != TokenKind::Comma) {
+          break;
+        }
+        u = Prev(Prev(u));
+      }
+    } else if (KindAt(t) == TokenKind::Var) {
+      for (TokenIndex u = Next(t); KindAt(u) == TokenKind::Identifier;) {
+        inner.insert(Text(u));
+        if (KindAt(Next(u)) != TokenKind::Comma) {
+          break;
+        }
+        u = Next(Next(u));
+      }
+    }
+  }
+
+  llvm::SmallVector<Capture> captures;
+  llvm::StringSet<> seen;
+  for (TokenIndex t = fn; t < body_close; t = Next(t)) {
+    if (KindAt(t) != TokenKind::Identifier ||
+        KindAt(Prev(t)) == TokenKind::Period) {
+      continue;
+    }
+    if (KindAt(Next(t)) == TokenKind::Colon &&
+        KindAt(Prev(t)).IsOneOf({TokenKind::OpenCurlyBrace, TokenKind::Comma})) {
+      // A field name in a composite literal.
+      continue;
+    }
+    llvm::StringRef name = Text(t);
+    if (inner.contains(name) || seen.contains(name)) {
+      continue;
+    }
+    std::optional<bool> by_value;
+    if (auto it = captures_.find(name); it != captures_.end()) {
+      by_value = it->second.by_value;
+    } else if (!receiver_name_.empty() && name == receiver_name_) {
+      by_value = receiver_by_value_;
+    } else if (const auto* info = LookupLocal(name)) {
+      by_value = info->by_value;
+    }
+    if (by_value) {
+      seen.insert(name);
+      captures.push_back({.name = name.str(), .by_value = *by_value});
+    }
+  }
+  return captures;
+}
+
+auto GoLikeParser::CapturedName(llvm::StringRef name, TokenIndex anchor)
+    -> void {
+  if (auto it = captures_.find(name); it != captures_.end()) {
+    Add(NodeKind::SelfValueNameExpr,
+        Fresh(TokenKind::SelfValueIdentifier, anchor));
+    Add(NodeKind::IdentifierNameNotBeforeSignature,
+        FreshIdent(it->second.field, anchor));
+    Add(NodeKind::MemberAccessExpr, Fresh(TokenKind::Period, anchor));
+    if (!it->second.by_value) {
+      Add(NodeKind::PrefixOperatorStar, Fresh(TokenKind::Star, anchor));
+    }
+    return;
+  }
+  if (!receiver_name_.empty() && name == receiver_name_ &&
+      context_.golike_receiver().has_value()) {
+    Add(NodeKind::SelfValueNameExpr,
+        Fresh(TokenKind::SelfValueIdentifier, anchor));
+    return;
+  }
+  NameExpr(FreshIdent(name, anchor));
+}
+
+auto GoLikeParser::CaptureType(const Capture& capture, TokenIndex anchor)
+    -> void {
+  Add(NodeKind::TypeOfExprKeyword, Fresh(TokenKind::TypeOf, anchor));
+  Add(NodeKind::TypeOfExprOpenParen, Fresh(TokenKind::OpenParen, anchor));
+  CapturedName(capture.name, anchor);
+  Add(NodeKind::TypeOfExpr, Fresh(TokenKind::CloseParen, anchor));
+  if (!capture.by_value) {
+    Add(NodeKind::PostfixOperatorStar, Fresh(TokenKind::Star, anchor));
+  }
+}
+
+auto GoLikeParser::Hoist(TokenIndex fn) -> void {
+  TokenIndex open = Next(fn);
+  TokenIndex close = Match(open);
+  TokenIndex body = FindBlockStart(Next(close));
+  TokenIndex body_close = Match(body);
+  TokenRange result = {.begin = Next(close), .end = body};
+  auto params = FuncParams({.begin = Next(open), .end = close});
+  for (const auto& param : params) {
+    if (!param.name.has_value() && !params.empty()) {
+      Diagnose(fn, "function literal parameters must be named");
+      return;
+    }
+  }
+  auto captures = FindCaptures(fn, body_close);
+  TokenIndex a = fn;
+  TokenIndex name =
+      FreshIdent(llvm::formatv("golike_closure{0}", next_closure_++).str(), a);
+  auto field_name = [](size_t i) { return llvm::formatv("c{0}", i).str(); };
+
+  Add(NodeKind::ClassIntroducer, Fresh(TokenKind::Class, a));
+  Add(NodeKind::IdentifierNameNotBeforeSignature, name);
+  Add(NodeKind::ClassDefinitionStart, Fresh(TokenKind::OpenCurlyBrace, a));
+  // The method bodies are checked once the class is complete, as deferred
+  // definitions. The parser decides that from the state stack.
+  context_.PushState(StateKind::DeclDefinitionFinishAsClass);
+  context_.PushState(StateKind::DeclScopeLoopAsClass);
+
+  // `extend base: Func(R, A...);`
+  Add(NodeKind::BaseIntroducer, Fresh(TokenKind::Base, a));
+  Add(NodeKind::ExtendModifier, Fresh(TokenKind::Extend, a));
+  Add(NodeKind::BaseColon, Fresh(TokenKind::Colon, a));
+  llvm::StringRef ctor = FuncBase(params, result, a);
+  Add(NodeKind::BaseDecl, Fresh(TokenKind::Semi, a));
+
+  // The captures.
+  for (auto [i, capture] : llvm::enumerate(captures)) {
+    TokenIndex var = Fresh(TokenKind::Var, a);
+    Add(NodeKind::VariableIntroducer, var);
+    Add(NodeKind::IdentifierNameNotBeforeSignature,
+        FreshIdent(field_name(i), a));
+    Add(NodeKind::BindingPatternTypeStart, Fresh(TokenKind::Colon, a));
+    CaptureType(capture, a);
+    Add(NodeKind::VarBindingPattern, Fresh(TokenKind::Colon, a));
+    Add(NodeKind::VariablePattern, var);
+    Add(NodeKind::VariableDecl, Fresh(TokenKind::Semi, a));
+  }
+
+  // `fn Make(c0: ..., ...) -> Self { return {.base = ..., .c0 = c0}; }`, since
+  // Carbon can't yet convert a struct literal to a class with a C++ base.
+  Add(NodeKind::FunctionIntroducer, Fresh(TokenKind::Fn, a));
+  Add(NodeKind::IdentifierNameMaybeBeforeSignature, FreshIdent("Make", a));
+  Add(NodeKind::ExplicitParamListStart, Fresh(TokenKind::OpenParen, a));
+  for (auto [i, capture] : llvm::enumerate(captures)) {
+    if (i > 0) {
+      Add(NodeKind::PatternListComma, Fresh(TokenKind::Comma, a));
+    }
+    Add(NodeKind::IdentifierNameNotBeforeSignature,
+        FreshIdent(field_name(i), a));
+    Add(NodeKind::BindingPatternTypeStart, Fresh(TokenKind::Colon, a));
+    CaptureType(capture, a);
+    Add(NodeKind::LetBindingPattern, Fresh(TokenKind::Colon, a));
+  }
+  Add(NodeKind::ExplicitParamList, Fresh(TokenKind::CloseParen, a));
+  Add(NodeKind::SelfTypeNameExpr, Fresh(TokenKind::SelfTypeIdentifier, a));
+  Add(NodeKind::ReturnType, Fresh(TokenKind::MinusGreater, a));
+  context_.AddFunctionDefinitionStart(Fresh(TokenKind::OpenCurlyBrace, a),
+                                      has_error_);
+  Add(NodeKind::ReturnStatementStart, Fresh(TokenKind::Return, a));
+  Add(NodeKind::StructLiteralStart, Fresh(TokenKind::OpenCurlyBrace, a));
+  Add(NodeKind::BaseName, Fresh(TokenKind::Base, a));
+  Add(NodeKind::StructFieldDesignator, Fresh(TokenKind::Period, a));
+  FuncBase(params, result, a);
+  MemberAccess(ctor, a);
+  Add(NodeKind::CallExprStart, Fresh(TokenKind::OpenParen, a));
+  Add(NodeKind::CallExpr, Fresh(TokenKind::CloseParen, a));
+  Add(NodeKind::StructLiteralField, Fresh(TokenKind::Equal, a));
+  for (auto [i, capture] : llvm::enumerate(captures)) {
+    Add(NodeKind::StructLiteralComma, Fresh(TokenKind::Comma, a));
+    Add(NodeKind::IdentifierNameNotBeforeSignature,
+        FreshIdent(field_name(i), a));
+    Add(NodeKind::StructFieldDesignator, Fresh(TokenKind::Period, a));
+    NameExpr(FreshIdent(field_name(i), a));
+    Add(NodeKind::StructLiteralField, Fresh(TokenKind::Equal, a));
+  }
+  Add(NodeKind::StructLiteral, Fresh(TokenKind::CloseCurlyBrace, a));
+  Add(NodeKind::ReturnStatement, Fresh(TokenKind::Semi, a));
+  context_.AddFunctionDefinition(Fresh(TokenKind::CloseCurlyBrace, a),
+                                 has_error_);
+
+  // `override fn call(self, a: A, ...) -> R { body }`.
+  Add(NodeKind::FunctionIntroducer, Fresh(TokenKind::Fn, a));
+  Add(NodeKind::OverrideModifier, Fresh(TokenKind::Override, a));
+  Add(NodeKind::IdentifierNameMaybeBeforeSignature, FreshIdent("call", a));
+  Add(NodeKind::ExplicitParamListStart, open);
+  TokenIndex self = Fresh(TokenKind::SelfValueIdentifier, a);
+  Add(NodeKind::SelfValueName, self);
+  Add(NodeKind::SelfBindingPattern, self);
+  for (const auto& param : params) {
+    Add(NodeKind::PatternListComma, Fresh(TokenKind::Comma, param.name));
+    Add(NodeKind::IdentifierNameNotBeforeSignature, param.name);
+    Add(NodeKind::BindingPatternTypeStart, param.name);
+    TypeAt(param.type);
+    Add(NodeKind::LetBindingPattern, param.name);
+  }
+  Add(NodeKind::ExplicitParamList, close);
+  if (!result.empty()) {
+    TypeAt(result);
+    Add(NodeKind::ReturnType, Fresh(TokenKind::MinusGreater, a));
+  }
+  context_.AddFunctionDefinitionStart(body, has_error_);
+
+  // The body is a new function: its own scopes, with the captures in place of
+  // the enclosing function's names.
+  auto outer_scopes = std::move(scopes_);
+  scopes_.clear();
+  auto outer_captures = std::move(captures_);
+  captures_.clear();
+  for (auto [i, capture] : llvm::enumerate(captures)) {
+    captures_[capture.name] = {.field = field_name(i),
+                               .by_value = capture.by_value};
+  }
+  IdentifierId outer_receiver = context_.golike_receiver();
+  context_.set_golike_receiver(IdentifierId::None);
+  std::string outer_receiver_name = receiver_name_;
+  receiver_name_.clear();
+  int outer_loop_depth = loop_depth_;
+  loop_depth_ = 0;
+
+  PushScope();
+  for (const auto& param : params) {
+    // Parameters are values, which a nested literal must copy.
+    Declare(param.name, /*by_value=*/true);
+  }
+  MoveTo(Next(body));
+  StatementList();
+  PopScope();
+
+  loop_depth_ = outer_loop_depth;
+  receiver_name_ = outer_receiver_name;
+  context_.set_golike_receiver(outer_receiver);
+  captures_ = std::move(outer_captures);
+  scopes_ = std::move(outer_scopes);
+
+  context_.AddFunctionDefinition(body_close, has_error_);
+  context_.PopAndDiscardState();
+  context_.PopAndDiscardState();
+  Add(NodeKind::ClassDefinition, Fresh(TokenKind::CloseCurlyBrace, a));
+  closures_[fn.index] = {
+      .name = name, .captures = captures, .body_close = body_close};
+}
+
+// ---------------------------------------------------------------------------
+// switch
+// ---------------------------------------------------------------------------
+
+auto GoLikeParser::CaseBody(TokenRange range, TokenIndex anchor) -> void {
+  Add(NodeKind::CodeBlockStart, Fresh(TokenKind::OpenCurlyBrace, anchor));
+  PushScope();
+  MoveTo(range.begin);
+  while (Pos() < range.end) {
+    if (Kind() == TokenKind::Semi) {
+      Consume();
+      continue;
+    }
+    Statement();
+  }
+  PopScope();
+  Add(NodeKind::CodeBlock, Fresh(TokenKind::CloseCurlyBrace, anchor));
+}
+
+auto GoLikeParser::Switch() -> void {
+  // `switch tag { case a, b: ...; default: ... }` is an `if`/`else` chain on
+  // `tag == a or tag == b`. `tag` is evaluated for each comparison.
+  TokenIndex sw = Consume();
+  TokenIndex block = FindBlockStart(Pos());
+  TokenIndex init_end =
+      FindTopLevel({.begin = Pos(), .end = block}, TokenKind::Semi);
+  bool has_init = init_end != block;
+  if (has_init) {
+    Add(NodeKind::GoScopeStart, sw);
+    PushScope();
+    SimpleStatement(init_end);
+    MoveTo(Next(init_end));
+  }
+  TokenRange tag = {.begin = Pos(), .end = block};
+  TokenIndex close = Match(block);
+
+  struct Clause {
+    TokenIndex keyword;
+    TokenIndex colon;
+    llvm::SmallVector<TokenRange> values;
+    TokenRange body;
+  };
+  llvm::SmallVector<Clause> cases;
+  std::optional<Clause> default_clause;
+  llvm::SmallVector<TokenIndex> keywords;
+  for (TokenIndex t = Next(block); t < close; t = Skip(t)) {
+    if (KindAt(t).IsOneOf({TokenKind::Case, TokenKind::Default})) {
+      keywords.push_back(t);
+    }
+  }
+  for (auto [i, keyword] : llvm::enumerate(keywords)) {
+    TokenIndex end = i + 1 < keywords.size() ? keywords[i + 1] : close;
+    TokenIndex colon =
+        FindTopLevel({.begin = Next(keyword), .end = end}, TokenKind::Colon);
+    if (colon == end) {
+      Diagnose(keyword, "expected `:`");
+      continue;
+    }
+    Clause clause = {.keyword = keyword,
+                     .colon = colon,
+                     .values = {},
+                     .body = {.begin = Next(colon), .end = end}};
+    if (KindAt(keyword) == TokenKind::Default) {
+      default_clause = clause;
+    } else {
+      clause.values = SplitCommas({.begin = Next(keyword), .end = colon});
+      cases.push_back(clause);
+    }
+  }
+
+  auto condition = [&](const Clause& clause) {
+    for (auto [i, value] : llvm::enumerate(clause.values)) {
+      if (i > 0) {
+        Add(NodeKind::ShortCircuitOperandOr, Fresh(TokenKind::Or, value.begin));
+      }
+      if (!tag.empty()) {
+        // `tag {` must not be read as a composite literal.
+        ++context_.golike_no_composite_literal();
+        ExprAt(tag);
+        --context_.golike_no_composite_literal();
+        ExprAt(value);
+        Add(NodeKind::InfixOperatorEqualEqual,
+            Fresh(TokenKind::EqualEqual, value.begin));
+      } else {
+        ExprAt(value);
+      }
+      if (i > 0) {
+        Add(NodeKind::ShortCircuitOperatorOr,
+            Fresh(TokenKind::Or, value.begin));
+      }
+    }
+  };
+  auto emit = [&](auto& self, size_t i) -> void {
+    const Clause& clause = cases[i];
+    TokenIndex if_token = Fresh(TokenKind::If, clause.keyword);
+    Add(NodeKind::IfConditionStart, if_token);
+    condition(clause);
+    Add(NodeKind::IfCondition, clause.colon);
+    CaseBody(clause.body, clause.keyword);
+    if (i + 1 < cases.size()) {
+      Add(NodeKind::IfStatementElse, Fresh(TokenKind::Else, clause.keyword));
+      self(self, i + 1);
+    } else if (default_clause) {
+      Add(NodeKind::IfStatementElse, Fresh(TokenKind::Else, clause.keyword));
+      CaseBody(default_clause->body, default_clause->keyword);
+    }
+    Add(NodeKind::IfStatement, if_token);
+  };
+  if (!cases.empty()) {
+    emit(emit, 0);
+  } else if (default_clause) {
+    Add(NodeKind::GoScopeStart, default_clause->keyword);
+    PushScope();
+    MoveTo(default_clause->body.begin);
+    while (Pos() < default_clause->body.end) {
+      if (Kind() == TokenKind::Semi) {
+        Consume();
+        continue;
+      }
+      Statement();
+    }
+    PopScope();
+    Add(NodeKind::GoScope, close);
+  }
+  if (has_init) {
+    PopScope();
+    Add(NodeKind::GoScope, close);
+  }
+  MoveTo(Next(close));
+  ConsumeSemi();
+}
+
 auto ParseGoLikeFile(Context& context) -> void { GoLikeParser(context).File(); }
 
 auto TryHandleGoLikePrimary(Context& context, Context::State loop_state)
     -> bool {
   auto token = *context.position();
+  if (GoLikeParser::IsCaptured(context.tokens().GetTokenText(token))) {
+    context.Consume();
+    GoLikeParser(context).CapturedName(context.tokens().GetTokenText(token),
+                                       token);
+    context.PushState(loop_state);
+    return true;
+  }
   if (context.golike_receiver().has_value() &&
       context.tokens().GetIdentifier(token) == context.golike_receiver()) {
     context.AddLeafNode(NodeKind::SelfValueNameExpr, context.Consume());

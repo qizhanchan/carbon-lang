@@ -289,9 +289,19 @@ static auto BuildCppTrivialDestroyWitness(
 
   // TODO: handle class types that are trivially destructible.
   const auto* class_decl = dyn_cast<clang::CXXRecordDecl>(tag_decl);
-  return class_decl ? BuildCustomWitness(context, loc_id, query_self_const_id,
-                                         query_specific_interface, {})
-                    : SemIR::InstId::None;
+  if (!class_decl) {
+    return SemIR::InstId::None;
+  }
+  // golike: a class with a non-trivial destructor is destroyed through
+  // `SubobjectDestroy`, which calls the destructor. Otherwise C++ objects that
+  // Carbon owns are never destroyed. Only for golike files for now, since it
+  // changes how every C++ class is destroyed.
+  if (context.tokens().is_golike() && class_decl->hasDefinition() &&
+      !class_decl->hasTrivialDestructor()) {
+    return SemIR::InstId::None;
+  }
+  return BuildCustomWitness(context, loc_id, query_self_const_id,
+                            query_specific_interface, {});
 }
 
 // Attempts to build a witness table entry for a C++ unary operator.

@@ -393,6 +393,13 @@ auto ExportNameScopeToCpp(Context& context, SemIR::LocId loc_id,
   // C++. We already mapped the package scope to ::Carbon::<PackageName>, so we
   // must find one.
   clang::DeclContext* decl_context = nullptr;
+  // A class declared in a function has no parent name scope. Export it as if
+  // it were declared at the top level of the package; golike gives such
+  // classes unique names.
+  // TODO: Give function-local classes a C++ scope of their own.
+  if (!name_scope_id.has_value()) {
+    name_scope_id = SemIR::NameScopeId::Package;
+  }
   while (true) {
     // If this name scope was produced by importing a C++ declaration or has
     // already been exported to C++, return the corresponding Clang declaration.

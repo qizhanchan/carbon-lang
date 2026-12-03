@@ -44,13 +44,55 @@
 
 ## 进度
 
-- [ ] 运行时骨架，`fmt.Println` 变参
-- [ ] universe 回退查找、注入 import、driver 加 include 路径
-- [ ] 结构体拷贝
-- [ ] 类型语法、切片表达式
-- [ ] 多返回值、元组赋值、`range`
-- [ ] 浮点字面量、浮点转整数
-- [ ] 泛型函数
-- [ ] mathcalc 跑通
-- [ ] lrucache 跑通
-- [ ] webserver 跑通
+- [x] 运行时骨架，`fmt.Println` 变参
+- [x] universe 回退查找、注入 import、driver 加 include 路径
+- [x] 结构体拷贝
+- [x] 类型语法、切片表达式
+- [x] 多返回值、元组赋值、`range`
+- [x] 浮点字面量（浮点转整数的运行时函数在，还没接上）
+- [x] 泛型函数
+- [x] mathcalc 跑通
+- [x] lrucache 跑通
+- [x] webserver 跑通（闭包、`switch`、`type A = T`、`task.Scope`、`net`）
+
+三个 demo 的输出和 `go run main.go` 逐字一致。
+
+## 闭包怎么做的
+
+每个函数字面量在所在语句之前变成一个局部类：
+
+```carbon
+class golike_closureN {
+  extend base: Cpp.golike.Func(R, A...);  // 无返回值是 Proc(A...)
+  var c0: typeof(x)*;                     // 捕获的变量
+  fn Make(c0: typeof(x)*) -> Self { ... }
+  override fn call(self, a: A) -> R { body }  // body 里 x 读作 *self.c0
+}
+```
+
+字面量本身变成 `golike_closureN.Make(&x)`。C++ 运行时通过虚函数 `call` 调用它，
+`Box[F]`、`task.Scope.Go` 都靠这个。捕获规则：默认取地址；值参数、值接收者、循环体里声明的
+变量（Go 每次迭代一个新变量）复制一份。对闭包值的调用 `f(x)` 在语义检查里变成 `f.call(x)`。
+
+## 改 Carbon 时发现的问题
+
+都是上游的问题，原型里绕开或者只在 golike 文件里修：
+
+| 问题 | 处理 |
+|---|---|
+| C++ 类的析构函数从来不调用（`BuildCppTrivialDestroyWitness` 把所有 C++ 类当成可平凡析构） | golike 文件里只对真正可平凡析构的类这样做 |
+| 导出到 C++ 的 Carbon 类，C++ 析构函数先调 Carbon 的析构 thunk 销毁字段，C++ 又销毁一遍 | golike 文件里 thunk 不再销毁字段 |
+| 有 C++ 虚析构函数的基类，Carbon 用自己的相对 vtable 布局去调，跳到数据区 | 运行时的 `Func`/`Proc`/`io.Writer` 不用虚析构函数 |
+| 函数内的类导出到 C++ 时崩溃（没有父作用域） | 当作包作用域导出 |
+| 覆盖参数是 C++ 类引用的虚函数，C++ thunk 生成两次 | 降级时同一个 thunk 只定义一次；`*T` 参数保留为指针 |
+| Clang 对导出类经由基类引用的虚调用错误地去虚化 | 运行时用不知道派生类型的辅助函数调用 |
+| 函数内的类名查找会先找到基类的注入类名 | 生成的代码写全名 `Cpp.golike.Func` |
+| 常量元组里放 C++ 全局变量（`return nil, false`）降级崩溃 | `nil` 每次生成一个新的 `nil_t` 值 |
+| 不能调用 C++ 的 `operator()` | 函数值调用改成调 `call` |
+
+## 还没做的
+
+- 借用检查、独占规则、`with` 子句（现在只是跳过）
+- 任务现在跑在线程上，`Cell` 用原子变量；DESIGN.md 要求任务固定在一个线程
+- `net.Conn` 的拷贝共享连接，DESIGN.md 要求只能移动
+- 接口（`interface`）、`select`、`defer`、带元素的切片和 map 字面量

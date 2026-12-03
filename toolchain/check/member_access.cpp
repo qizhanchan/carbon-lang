@@ -20,6 +20,7 @@
 #include "toolchain/check/interface.h"
 #include "toolchain/check/name_lookup.h"
 #include "toolchain/check/period_self.h"
+#include "toolchain/check/pointer_dereference.h"
 #include "toolchain/check/type.h"
 #include "toolchain/check/type_completion.h"
 #include "toolchain/diagnostics/emitter.h"
@@ -581,6 +582,14 @@ static auto PerformActionHelper(Context& context, SemIR::LocId loc_id,
   // Unwrap the facet value in `base_id` if possible.
   if (auto facet = TryGetCanonicalFacet(context, base_id); facet.has_value()) {
     base_id = facet;
+  }
+
+  // golike: Go's selector `p.f` dereferences a pointer `p`.
+  if (context.tokens().is_golike() &&
+      context.types().Is<SemIR::PointerType>(context.types().GetUnqualifiedType(
+          context.insts().Get(base_id).type_id()))) {
+    base_id = PerformPointerDereference(context, loc_id, base_id,
+                                        [](SemIR::TypeId) {});
   }
 
   // If the base is a name scope, such as a class or namespace, perform lookup

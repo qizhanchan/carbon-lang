@@ -66,9 +66,11 @@ auto HandleParseNode(Context& context, Parse::GoForConditionId node_id)
         AddDominatedBlockAndBranchIf(context, node_id, cond_value_id);
     loop_exit_id = AddDominatedBlockAndBranch(context, node_id);
   } else {
-    // `for {`: the exit is only reachable through `break`.
-    loop_body_id = AddDominatedBlockAndBranch(context, node_id);
-    loop_exit_id = context.inst_blocks().AddPlaceholder();
+    // `for {` is `for true {`, so that the exit block is reachable in the
+    // control flow graph even without a `break`.
+    auto true_id = MakeBoolLiteral(context, node_id, SemIR::BoolValue::True);
+    loop_body_id = AddDominatedBlockAndBranchIf(context, node_id, true_id);
+    loop_exit_id = AddDominatedBlockAndBranch(context, node_id);
   }
   context.inst_block_stack().Pop();
 

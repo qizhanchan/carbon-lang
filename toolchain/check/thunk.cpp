@@ -551,15 +551,23 @@ auto BuildDestroyThunk(Context& context, SemIR::LocId loc_id,
   context.scope_stack().PushForDeclName();
   StartFunctionDefinition(context, thunk_inst_id, thunk_function_id);
 
-  // Get `self` arg.
-  auto params = context.inst_blocks().Get(thunk_function.call_params_id);
-  auto self_inst_id = params[0];
+  // golike: the thunk is the body of the C++ destructor, after which C++
+  // destroys the fields and the base class itself, so it must not destroy them
+  // too. Once C++ fields have non-trivial destruction (see
+  // `BuildCppTrivialDestroyWitness`), that destroyed them twice.
+  // TODO: Do this for every file, calling a user-written destructor of the
+  // class without destroying its subobjects.
+  if (!context.tokens().is_golike()) {
+    // Get `self` arg.
+    auto params = context.inst_blocks().Get(thunk_function.call_params_id);
+    auto self_inst_id = params[0];
 
-  // Build the function body. This calls the `Destroy` operator on `self`
-  // unless it is trivial.
-  auto destroy_inst_id = BuildSelfDestructCall(context, self_inst_id);
-  if (destroy_inst_id.has_value()) {
-    DiscardExpr(context, destroy_inst_id);
+    // Build the function body. This calls the `Destroy` operator on `self`
+    // unless it is trivial.
+    auto destroy_inst_id = BuildSelfDestructCall(context, self_inst_id);
+    if (destroy_inst_id.has_value()) {
+      DiscardExpr(context, destroy_inst_id);
+    }
   }
   BuildReturnWithNoExpr(context, loc_id);
 

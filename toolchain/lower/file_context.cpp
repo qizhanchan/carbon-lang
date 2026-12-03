@@ -703,6 +703,17 @@ auto FileContext::BuildFunctionBody(SemIR::FunctionId function_id,
     function_info->llvm_function->addFnAttrs(attr_builder);
   }
 
+  // A C++ thunk can be created more than once for the same C++ declaration,
+  // for example for an override of a C++ virtual function that takes a C++
+  // class by reference. Every copy has the same definition, which lives in
+  // Clang's function for the declaration, so define it once.
+  // TODO: Avoid creating the duplicate thunks in check.
+  if (declaration_function.special_function_kind ==
+          SemIR::Function::SpecialFunctionKind::CppThunk &&
+      !function_info->llvm_function->isDeclaration()) {
+    return;
+  }
+
   auto* subprogram = BuildDISubprogram(declaration_function, *function_info);
   FunctionContext function_lowering(
       definition_context, function_info->llvm_function, *this, function_id,
@@ -751,7 +762,9 @@ auto FileContext::BuildFunctionBody(SemIR::FunctionId function_id,
     function_lowering.LowerBlockContents(block_id);
   };
 
-  CARBON_CHECK(function_lowering.llvm_function().isDeclaration());
+  CARBON_CHECK(function_lowering.llvm_function().isDeclaration(),
+               "function {0} is defined twice",
+               function_lowering.llvm_function().getName());
   lower_block(decl_block_id);
 
   // If the decl block is empty, reuse it as the first body block. We don't do

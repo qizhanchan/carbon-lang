@@ -48,6 +48,15 @@ auto HandleParseNode(Context& context, Parse::TypeOfExprId node_id) -> bool {
     operand_id =
         ConvertToValueOfType(context, node_id, operand_id, int_type_id);
   }
+  if (context.tokens().is_golike() &&
+      context.insts().Get(operand_id).type_id() ==
+          MakeStringType(context, node_id).type_id) {
+    // A string constant gives a variable of type `string`.
+    auto string_type = ExprAsType(context, node_id,
+                                  GoLikeRuntimeName(context, node_id, "string"));
+    operand_id = ConvertToValueOfType(context, node_id, operand_id,
+                                      string_type.type_id);
+  }
   context.scope_stack().Pop();
 
   // Finish building the operand region. Unlike regions that are later spliced

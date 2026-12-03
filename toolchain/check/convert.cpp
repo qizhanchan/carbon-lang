@@ -2508,6 +2508,14 @@ auto Convert(Context& context, SemIR::LocId loc_id, SemIR::InstId expr_id,
 
   // Handle `ref`-tagged expressions. After this point, `RefParam` and
   // `UnmarkedRefParam` are equivalent.
+  if (starting_category == SemIR::ExprCategory::RefTagged &&
+      target.kind != ConversionTarget::RefParam &&
+      context.tokens().is_golike()) {
+    // golike: `&x` is parsed as `ref x` in an argument. For a parameter that
+    // isn't `ref`, such as a C++ `const T&`, it's just `x`.
+    expr_id = sem_ir.insts().GetAs<SemIR::RefTagExpr>(expr_id).expr_id;
+    starting_category = SemIR::GetExprCategory(sem_ir, expr_id);
+  }
   if (starting_category == SemIR::ExprCategory::RefTagged) {
     if (target.kind != ConversionTarget::RefParam) {
       if (target.diagnose) {
@@ -2536,6 +2544,28 @@ auto Convert(Context& context, SemIR::LocId loc_id, SemIR::InstId expr_id,
           RefParamNoRefTag);
     }
     return SemIR::ErrorInst::InstId;
+  }
+  // golike: a variable that's a borrow (a `*T` parameter, which is a `ref`
+  // binding) converts to a pointer to it, as in `S{p: p}`.
+  if (context.tokens().is_golike() &&
+      starting_category == SemIR::ExprCategory::DurableRef) {
+    if (auto pointer = context.types().TryGetAs<SemIR::PointerType>(
+            context.types().GetUnqualifiedType(target.type_id))) {
+      auto expr_type_id = sem_ir.insts().Get(expr_id).type_id();
+      auto pointee_type_id =
+          context.types().GetTypeIdForTypeInstId(pointer->pointee_id);
+      if (!context.types().Is<SemIR::PointerType>(expr_type_id) &&
+          context.types().GetUnqualifiedType(pointee_type_id) ==
+              context.types().GetUnqualifiedType(expr_type_id)) {
+        expr_id = AddInst<SemIR::AddrOf>(
+            context, loc_id,
+            SemIR::AddrOf{
+                .type_id = GetPointerType(
+                    context, context.types().GetTypeInstId(expr_type_id)),
+                .lvalue_id = expr_id});
+        starting_category = SemIR::GetExprCategory(sem_ir, expr_id);
+      }
+    }
   }
   auto original_inner_expr_id = expr_id;
 

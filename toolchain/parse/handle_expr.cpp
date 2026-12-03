@@ -511,9 +511,14 @@ auto HandleExprLoopForPrefixOperator(Context& context) -> void {
   auto state = context.PopState();
 
   // golike: Go's `&x` is a borrow (DESIGN.md D5). Parameters of pointer type
-  // are Carbon `ref` parameters, so it's Carbon's `ref x`.
+  // are Carbon `ref` parameters, so as an argument it's Carbon's `ref x`.
+  // Elsewhere it takes the address, as in `h := &m[k]`.
   if (context.tokens().is_golike() &&
-      context.tokens().GetKind(state.token) == Lex::TokenKind::Amp) {
+      context.tokens().GetKind(state.token) == Lex::TokenKind::Amp &&
+      state.token.index > 0 &&
+      context.tokens()
+          .GetKind(Lex::TokenIndex(state.token.index - 1))
+          .IsOneOf({Lex::TokenKind::OpenParen, Lex::TokenKind::Comma})) {
     state.token =
         context.tokens().AddGoLikeFixedToken(Lex::TokenKind::Ref, state.token);
   }

@@ -7,6 +7,7 @@
 #include "toolchain/check/convert.h"
 #include "toolchain/check/handle.h"
 #include "toolchain/check/inst.h"
+#include "toolchain/check/member_access.h"
 #include "toolchain/check/type.h"
 #include "toolchain/sem_ir/expr_info.h"
 #include "toolchain/sem_ir/inst.h"
@@ -36,6 +37,18 @@ auto HandleParseNode(Context& context, Parse::CallExprId node_id) -> bool {
     context.param_and_arg_refs_stack().PopAndDiscard();
     context.node_stack().Push(node_id, result_id);
     return true;
+  }
+
+  // golike: a function value is an object whose `call` method is the
+  // function (`golike::Func`).
+  if (context.tokens().is_golike()) {
+    auto callee_type_id = context.types().GetUnqualifiedType(
+        context.insts().Get(callee_id).type_id());
+    if (context.types().Is<SemIR::ClassType>(callee_type_id)) {
+      callee_id = PerformMemberAccess(
+          context, node_id, callee_id,
+          SemIR::NameId::ForIdentifier(context.identifiers().Add("call")));
+    }
   }
 
   auto call_id = PerformCall(
