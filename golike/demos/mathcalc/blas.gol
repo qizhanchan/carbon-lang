@@ -1,0 +1,18 @@
+// 调用 C 的 BLAS 库做点积。没有对应的 Go 原版（Go 要走 cgo）。
+// 用来检查：视图过 C 边界是否零开销，unsafe 能否缩到一个表达式。
+package main
+
+import Cpp library "<cblas.h>"
+
+func DotBLAS(a, b []const float64) float64 {
+	if len(a) != len(b) {
+		panic("length mismatch")
+	}
+	if len(a) == 0 {
+		return 0
+	}
+	// []const float64 的布局是（指针，长度），取首元素地址就是 C 要的 const double*。
+	// 这次调用是 unsafe 的，因为编译器无法检查 C 函数会读多少个元素。
+	// 成立的理由：两个视图各自保证有 len(a) 个可读元素，cblas_ddot 只读、不保存指针。
+	return unsafe(Cpp.cblas_ddot(len(a) as Cpp.int, &a[0], 1, &b[0], 1)) // [暂定 U13]
+}

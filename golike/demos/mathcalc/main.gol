@@ -1,0 +1,174 @@
+// 数学计算 demo 的新语法版。与 main.go 逐函数对应。
+//
+// 行尾标记：
+//   [改]      写法和 Go 不同，原因是所有权或只读规则
+//   [独占]    独占规则（D9）不允许 Go 的写法，结构被迫调整
+//   [暂定 Un] 用了还没定的写法，编号见 ../../DESIGN.md 第 13 节
+package main
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+)
+
+type Number interface {
+	~int | ~int64 | ~float32 | ~float64
+}
+
+func Sum[T Number](xs []const T) T { // [改] 只读视图
+	var s T
+	for _, x := range xs {
+		s += x
+	}
+	return s
+}
+
+type Matrix struct {
+	rows, cols int
+	data       Vec[float64] // [改] 字段要拥有存储，用 Vec
+}
+
+func NewMatrix(rows, cols int) Matrix { // [改] 按值返回，移动无开销
+	return Matrix{rows: rows, cols: cols, data: make(Vec[float64], rows*cols)}
+}
+
+// 值接收者是只读借用，指针接收者是可写借用（D8）。
+func (m Matrix) At(i, j int) float64      { return m.data[i*m.cols+j] } // [改] 值接收者
+func (m *Matrix) Set(i, j int, v float64) { m.data[i*m.cols+j] = v }
+
+// 返回的视图借自接收者（省略规则 F7）。
+func (m Matrix) Row(i int) []const float64 { return m.data[i*m.cols : (i+1)*m.cols] } // [改]
+
+func Dot(a, b []const float64) float64 { // [改] 只读视图
+	var s float64
+	for i := range a {
+		s += a[i] * b[i]
+	}
+	return s
+}
+
+// Axpy 计算 y += alpha * x。签名本身保证了 x 和 y 不重叠。
+func Axpy(alpha float64, x []const float64, y []float64) { // [改] x 只读
+	for i := range x {
+		y[i] += alpha * x[i]
+	}
+}
+
+var (
+	ErrShape    = errors.New("shape mismatch") // 静态错误对象，不分配
+	ErrSingular = errors.New("matrix is singular")
+)
+
+func Mul(a, b Matrix) (Matrix, error) { // [改] 只读参数、按值返回
+	if a.cols != b.rows {
+		// 零值 Matrix 不分配。
+		return Matrix{}, fmt.Errorf("mul %dx%d by %dx%d: %w", a.rows, a.cols, b.rows, b.cols, ErrShape) // [改]
+	}
+	out := NewMatrix(a.rows, b.cols)
+	for i := 0; i < a.rows; i++ {
+		row := a.Row(i)
+		for j := 0; j < b.cols; j++ {
+			var s float64
+			for k, v := range row {
+				s += v * b.At(k, j)
+			}
+			out.Set(i, j, s)
+		}
+	}
+	return out, nil
+}
+
+// Solve 用带部分主元的高斯消元解 a·x = b。a 和 b 会被改写。
+func Solve(a *Matrix, b []float64) (Vec[float64], error) { // [改] 返回拥有的 Vec
+	n := a.rows
+	if a.cols != n || len(b) != n {
+		return Vec[float64]{}, ErrShape // [改] 不能返回 nil
+	}
+	for i := 0; i < n; i++ {
+		p := i
+		for k := i + 1; k < n; k++ {
+			if math.Abs(a.At(k, i)) > math.Abs(a.At(p, i)) {
+				p = k
+			}
+		}
+		if math.Abs(a.At(p, i)) < 1e-12 {
+			return Vec[float64]{}, ErrSingular // [改]
+		}
+		// Go 原版在这里同时拿两行的可写切片：ri, rp := a.Row(i), a.Row(p)。
+		// 两个可写视图同时指向同一个 Vec，独占规则不允许。
+		// 改成对整块存储拿一个可写视图，用下标交换。
+		d := a.data[:] // [独占]
+		if p != i {
+			for j := 0; j < n; j++ { // [独占]
+				d[i*n+j], d[p*n+j] = d[p*n+j], d[i*n+j] // [独占]
+			}
+			b[i], b[p] = b[p], b[i]
+		}
+		for k := i + 1; k < n; k++ {
+			// Go 原版：pivot := a.Row(i); row := a.Row(k); Axpy(-f, pivot, row)。
+			// 一行只读、一行可写，同样冲突。用库函数把视图切成不重叠的两段。
+			top, bottom := slices.SplitAt(d, k*n) // [独占]
+			pivot := top[i*n : (i+1)*n]           // [独占]
+			row := bottom[:n]                     // [独占]
+			f := row[i] / pivot[i]
+			Axpy(-f, pivot, row)
+			b[k] -= f * b[i]
+		}
+	}
+	x := make(Vec[float64], n) // [改]
+	for i := n - 1; i >= 0; i-- {
+		row := a.Row(i)
+		// 右边对 x 的只读借用在 Dot 返回时结束，之后才写 x[i]，不冲突。
+		x[i] = (b[i] - Dot(row[i+1:], x[i+1:])) / row[i]
+	}
+	return x, nil
+}
+
+func main() {
+	const n = 4
+	a := NewMatrix(n, n)
+	for i := 0; i < n; i++ {
+		for j := 0; j < n; j++ {
+			a.Set(i, j, 1/float64(i+j+1))
+		}
+		a.Set(i, i, a.At(i, i)+1)
+	}
+	want := [...]float64{1, 2, 3, 4} // [改] 数组在栈上，不分配
+	b := make(Vec[float64], n)       // [改]
+	for i := range b {
+		b[i] = Dot(a.Row(i), want[:])
+	}
+	// Matrix 含 Vec，只能移动，不能隐式拷贝。显式复制和 Go 原版写法一样。
+	a0 := NewMatrix(n, n)
+	copy(a0.data[:], a.data) // [改] 可写视图要显式写 [:]  [暂定 U12]
+
+	x, err := Solve(&a, b[:]) // [改] 可写借用在调用处看得见  [暂定 U12]
+	if err != nil {
+		fmt.Println("solve:", err)
+		return
+	}
+	var maxErr float64
+	for i := range x {
+		maxErr = math.Max(maxErr, math.Abs(x[i]-want[i]))
+	}
+	fmt.Printf("x = %.6f, max error %.1e\n", x, maxErr)
+
+	id := NewMatrix(n, n)
+	for i := 0; i < n; i++ {
+		id.Set(i, i, 1)
+	}
+	prod, err := Mul(a0, id) // 只读借用，a0 和 id 之后仍可用
+	if err != nil {
+		fmt.Println("mul:", err)
+		return
+	}
+	fmt.Println("a*I == a:", fmt.Sprint(prod.data) == fmt.Sprint(a0.data))
+
+	_, err = Mul(a0, NewMatrix(3, 2))
+	fmt.Println("error:", err, "| is ErrShape:", errors.Is(err, ErrShape))
+
+	ints := [...]int{1, 2, 3}                // [改]
+	fmt.Println("sums:", Sum(ints[:]), Sum(x)) // Vec 到只读视图的转换是隐式的  [暂定 U12]
+}

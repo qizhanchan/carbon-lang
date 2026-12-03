@@ -1,0 +1,114 @@
+// demo 假定存在的标准库签名。
+//
+// 这里没有实现，只有签名。目的是检查：已定的语言规则能不能把这些库函数的
+// 安全要求写在签名上。写不出来的地方用了暂定写法，标了 "?暂定 Un"，
+// 编号对应 ../DESIGN.md 第 13 节。
+
+// ---------------------------------------------------------------- 内建
+
+// 分配层的内建类型。零值都不分配。
+//
+//   Box[T]      拥有一个堆上的 T
+//   Vec[T]      拥有、可增长的连续存储
+//   Rc[T]       同线程的引用计数，拷贝隐式
+//   Cell[T]     内部可变，T 必须是按位拷贝的类型   ?暂定 U5
+
+func new[T any](var x T) Box[T]
+func make[T any](Vec[T], n int) Vec[T]
+func append[T any](var v Vec[T], var x T) Vec[T]
+func len[T any](xs []const T) int
+
+// Vec 到视图的转换。返回值借自接收者（省略规则 F7）。
+func (v *Vec[T]) Slice() []T              // v[:] 的含义，要求可写借用
+func (v Vec[T]) View() []const T          // 只读借用即可
+
+// ?暂定 U4：两个能力约束。
+//   Owned     类型里不含任何借用（指针、视图、借用了局部变量的闭包）
+//   Sendable  可以移动到另一个线程
+type Owned interface{ /* 编译器内建 */ }
+type Sendable interface{ /* 编译器内建 */ }
+
+// ---------------------------------------------------------------- task
+
+package task
+
+// ?暂定 U3：闭包作为泛型参数，静态派发，不分配。
+// ?暂定 U4：Owned 保证任务不会借用已经返回的栈帧。
+// 在当前线程上启动任务。预置的 go(f) 就是它。
+func Go[F interface{ func(); Owned }](var f F)
+
+// 结构化并发。Scope 返回前等待其中所有任务结束。
+type Scope struct{ /* ... */ }
+
+func Scope(body *func(s *const Scope))
+
+// 任务可以借用作用域之外的变量。
+// ?暂定 U1：`with s from f` 表示调用后 s 可能持有 f 里的借用，
+// 所以 f 借用的东西必须活得比 s 久。
+func (s *const Scope) Go[F func()](var f F) with s from f
+
+// 取消作用域里的所有任务：它们阻塞中的 I/O 调用返回错误。 ?暂定 U16
+func (s *const Scope) Cancel()
+
+// 跨线程派发，要求闭包可转移。
+func SpawnOn[F interface{ func(); Owned; Sendable }](worker int, var f F)
+
+// 把会阻塞的 C 调用挪到专用线程池，当前任务挂起等待结果。
+func Blocking[R Sendable, F interface{ func() R; Sendable }](var f F) R
+
+// 同线程 channel。Send 消耗值。
+type Chan[T any] struct{ /* ... */ }
+
+func NewChan[T any](capacity int) Rc[Chan[T]]
+func (c Chan[T]) Send(var v T)
+func (c Chan[T]) Recv() (T, bool)
+
+// ---------------------------------------------------------------- net
+
+package net
+
+// Listener 和 Conn 拥有文件描述符，析构时关闭。
+type Listener struct{ /* fd */ }
+type Conn struct{ /* fd */ }
+
+func Listen(addr string) (Listener, error)
+func Dial(addr string) (Conn, error)
+
+func (l *Listener) Accept() (Conn, error)
+func (l Listener) Addr() string
+func (c *Conn) Read(buf []byte) (int, error)
+func (c *Conn) Write(buf []const byte) (int, error)
+
+// ---------------------------------------------------------------- slices / bytes / io
+
+package slices
+
+// 把一个可写视图切成不重叠的两段。内部用 unsafe 实现，对外是安全的。
+// 两个结果都借自 s（省略规则 F7：唯一的借用参数）。
+func SplitAt[T any](s []T, mid int) ([]T, []T)
+
+package bytes
+
+// 两个参数都是借用，省略规则不适用，必须写明结果借自哪个。 ?暂定 U1
+func Cut(s, sep []const byte) (before, after []const byte, found bool) from s
+
+package io
+
+type Writer interface {
+	Write(p []const byte) (int, error)
+}
+
+type Reader interface {
+	Read(p []byte) (int, error)
+}
+
+func ReadAll(r *Reader) (Vec[byte], error)
+
+// ---------------------------------------------------------------- fmt / strconv
+
+package fmt
+
+// ?暂定：变参的元素是借用的动态接口，不分配。
+func Sprintf(format string, args ...*const any) string
+func Errorf(format string, args ...*const any) error
+func Println(args ...*const any)

@@ -1,0 +1,130 @@
+// LRU 缓存 demo 的新语法版。与 main.go 逐函数对应。
+//
+// Go 原版的节点用指针互相连接，map 里也存节点指针。每个节点同时被
+// 前一个节点、后一个节点和 map 指着，没有唯一的拥有者，`*T` 只表示借用（D5）
+// 之后这种结构写不出来。这里改成：所有节点放在一个 Vec 里，用下标互相引用。
+//
+// 行尾标记：
+//   [改]      写法和 Go 不同，原因是所有权或只读规则
+//   [独占]    独占规则（D9）不允许 Go 的写法，结构被迫调整
+//   [暂定 Un] 用了还没定的写法，编号见 ../../DESIGN.md 第 13 节
+package main
+
+import "fmt"
+
+const none = -1 // [改] 下标没有 nil，用 -1 表示空
+
+type entry struct {
+	key        string
+	val        Vec[byte] // [改] 节点拥有自己的值
+	prev, next int       // [改] 下标代替指针  [暂定 U9]
+}
+
+type Cache struct {
+	cap        int
+	items      map[string]int // [改] 键到下标
+	entries    Vec[entry]     // [改] 所有节点的唯一拥有者
+	head, tail int            // [改]
+}
+
+func NewCache(cap int) Cache { // [改] 按值返回
+	return Cache{cap: cap, items: map[string]int{}, head: none, tail: none}
+}
+
+func (c *Cache) unlink(i int) { // [改] 整个函数按下标改写
+	prev, next := c.entries[i].prev, c.entries[i].next
+	if prev != none {
+		c.entries[prev].next = next
+	} else {
+		c.head = next
+	}
+	if next != none {
+		c.entries[next].prev = prev
+	} else {
+		c.tail = prev
+	}
+	c.entries[i].prev, c.entries[i].next = none, none
+}
+
+func (c *Cache) pushFront(i int) { // [改] 整个函数按下标改写
+	c.entries[i].prev, c.entries[i].next = none, c.head
+	if c.head != none {
+		c.entries[c.head].prev = i
+	}
+	c.head = i
+	if c.tail == none {
+		c.tail = i
+	}
+}
+
+// 返回的视图借自 c（省略规则 F7）。
+// 接收者是可写借用（要调整顺序），所以返回值活着的时候 c 完全不能用。
+func (c *Cache) Get(key string) ([]const byte, bool) { // [改] 只读视图
+	i, ok := c.items[key]
+	if !ok {
+		return nil, false
+	}
+	c.unlink(i)
+	c.pushFront(i)
+	return c.entries[i].val, true
+}
+
+func (c *Cache) Put(key string, var val Vec[byte]) { // [改] 消耗 val
+	if i, ok := c.items[key]; ok {
+		c.entries[i].val = val // 旧值在这里析构
+		c.unlink(i)
+		c.pushFront(i)
+		return
+	}
+	var i int
+	if len(c.items) == c.cap {
+		// 淘汰尾部，直接复用它的槽位。
+		i = c.tail // [改]
+		c.unlink(i)
+		delete(c.items, c.entries[i].key)
+		c.entries[i] = entry{key: key, val: val, prev: none, next: none} // [改]
+	} else {
+		i = len(c.entries) // [改]
+		// 从指针后面的字段移出再写回。 [暂定 U15]
+		c.entries = append(c.entries, entry{key: key, val: val, prev: none, next: none}) // [改]
+	}
+	c.items[key] = i
+	c.pushFront(i)
+}
+
+func (c Cache) Keys() Vec[string] { // [改] 只读接收者，返回拥有的 Vec
+	var keys Vec[string] // [改]
+	for i := c.head; i != none; i = c.entries[i].next { // [改]
+		keys = append(keys, c.entries[i].key)
+	}
+	return keys
+}
+
+func main() {
+	c := NewCache(2)
+	c.Put("a", Vec[byte]("1")) // [改]
+	c.Put("b", Vec[byte]("2")) // [改]
+
+	// Go 原版：v, _ := c.Get("a"); c.Put("c", ...); 之后再用 v。
+	// v 借着 c，Put 需要独占 c，编译不过。必须在 Put 之前把值拷出来。
+	v, _ := c.Get("a")
+	a := string(v)             // [独占] 提前拷贝
+	c.Put("c", Vec[byte]("3")) // 淘汰 b
+	fmt.Println("a =", a, "keys:", c.Keys())
+	_, ok := c.Get("b")
+	fmt.Println("b present:", ok)
+
+	// Go 原版在这里先拿到 a 的值，再覆盖 a，之后还读旧值。
+	// 新语法下 Put 会析构旧值，held 会指向已释放的内存，所以下面三行是编译错误：
+	//
+	//   held, _ := c.Get("a")
+	//   c.Put("a", Vec[byte]("9"))   // 错误：held 还借着 c
+	//   fmt.Println(string(held))
+	//
+	// 要保留旧值就得显式拷贝。
+	held, _ := c.Get("a")
+	old := string(held) // [独占] 提前拷贝
+	c.Put("a", Vec[byte]("9"))
+	now, _ := c.Get("a")
+	fmt.Println("held:", old, "now:", string(now))
+}
