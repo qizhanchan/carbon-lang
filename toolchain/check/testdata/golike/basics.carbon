@@ -10,15 +10,14 @@
 // TIP: To dump output, run:
 // TIP:   bazel run //toolchain/testing:file_test -- --dump_output --file_tests=toolchain/check/testdata/golike/basics.carbon
 
+// --- golike.h
+// A stand-in for the golike runtime (`golike/rt/golike.h`), which `.gol` files
+// import. The file test environment doesn't have the installed one.
+namespace golike {}
+
 // --- basics.gol
 package main
 
-// CHECK:STDERR:        ╭─┤ basics.gol:[[@LINE+6]]:10
-// CHECK:STDERR: ->     │ #include "golike.h"
-// CHECK:STDERR:        ·          ━━━━━┳━━━━
-// CHECK:STDERR:        ·               ┗━━┫ error: 'golike.h' file not found [CppInteropParseError]
-// CHECK:STDERR:        ╰────
-// CHECK:STDERR:
 type Counter struct {
 	n, total int
 }
