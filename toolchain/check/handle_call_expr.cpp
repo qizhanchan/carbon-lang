@@ -7,6 +7,8 @@
 #include "toolchain/check/convert.h"
 #include "toolchain/check/handle.h"
 #include "toolchain/check/golike.h"
+#include "toolchain/check/golike_borrow.h"
+#include "toolchain/sem_ir/function.h"
 #include "toolchain/check/inst.h"
 #include "toolchain/check/member_access.h"
 #include "toolchain/check/type.h"
@@ -48,6 +50,11 @@ auto HandleParseNode(Context& context, Parse::CallExprId node_id) -> bool {
     }
     auto result_id = ConvertForExplicitAs(context, node_id, arg_id, type_id,
                                           /*unsafe=*/false);
+    // A conversion to a view, such as `[]const byte(s)`, borrows its operand.
+    if (GoLikeIsBorrowType(context, type_id)) {
+      GoLikeRecordBorrow(context, result_id, args.front(), /*is_mutable=*/false);
+      GoLikeRecordBorrowsFrom(context, result_id, args.front());
+    }
     context.param_and_arg_refs_stack().PopAndDiscard();
     context.node_stack().Push(node_id, result_id);
     return true;
@@ -65,9 +72,44 @@ auto HandleParseNode(Context& context, Parse::CallExprId node_id) -> bool {
     }
   }
 
-  auto call_id = PerformCall(
-      context, node_id, callee_id,
-      context.param_and_arg_refs_stack().PeekCurrentBlockContents());
+  auto call_args = context.param_and_arg_refs_stack().PeekCurrentBlockContents();
+  auto call_id = PerformCall(context, node_id, callee_id, call_args);
+
+  // golike: what the result borrows (F7).
+  if (context.tokens().is_golike()) {
+    auto self_id = SemIR::InstId::None;
+    bool self_is_mutable = false;
+    if (auto bound = context.insts().TryGetAs<SemIR::BoundMethod>(callee_id)) {
+      self_id = bound->object_id;
+      if (auto function_type = context.types().TryGetAs<SemIR::FunctionType>(
+              context.insts().Get(bound->function_decl_id).type_id())) {
+        {
+          auto self_param_id =
+              context.functions().Get(function_type->function_id).self_param_id;
+          // `ref self`, possibly inside a binding pattern.
+          for (int depth = 0; depth < 4 && self_param_id.has_value();
+               ++depth) {
+            auto pattern = context.insts().Get(self_param_id);
+            if (pattern.Is<SemIR::RefParamPattern>() ||
+                pattern.Is<SemIR::RefBindingPattern>()) {
+              self_is_mutable = true;
+              break;
+            }
+            if (auto wrapper = pattern.TryAs<SemIR::WrapperBindingPattern>()) {
+              self_param_id = wrapper->subpattern_id;
+            } else if (auto binding =
+                           pattern.TryAs<SemIR::AnyBindingPattern>()) {
+              self_param_id = binding->subpattern_id;
+            } else {
+              break;
+            }
+          }
+        }
+      }
+    }
+    GoLikeRecordCallBorrows(context, call_id, self_id, self_is_mutable,
+                            call_args);
+  }
 
   context.param_and_arg_refs_stack().PopAndDiscard();
   context.node_stack().Push(node_id, call_id);

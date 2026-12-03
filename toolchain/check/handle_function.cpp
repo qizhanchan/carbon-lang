@@ -8,6 +8,7 @@
 #include "toolchain/base/kind_switch.h"
 #include "toolchain/check/context.h"
 #include "toolchain/check/control_flow.h"
+#include "toolchain/check/golike_borrow.h"
 #include "toolchain/check/convert.h"
 #include "toolchain/check/decl_introducer_state.h"
 #include "toolchain/check/generic.h"
@@ -708,6 +709,7 @@ static auto HandleFunctionDefinitionFinish(Context& context,
                                            SemIR::FunctionId function_id)
     -> void {
   FinishFunctionDefinition(context, function_id);
+  CheckGoLikeBorrows(context, function_id);
 
   // If the function has a deduced return type, we can now perform any delayed
   // checks of its signature.

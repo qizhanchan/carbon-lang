@@ -115,7 +115,8 @@ func main() {
 	fmt.Println("b present:", ok)
 
 	// Go 原版在这里先拿到 a 的值，再覆盖 a，之后还读旧值。
-	// 新语法下 Put 会析构旧值，held 会指向已释放的内存，所以下面三行是编译错误：
+	// 新语法下 Put 会析构旧值，held 会指向已释放的内存，所以下面三行是编译错误
+	// （借用检查报 "cannot modify `c` while `held` borrows it mutably"）：
 	//
 	//   held, _ := c.Get("a")
 	//   c.Put("a", Vec[byte]("9"))   // 错误：held 还借着 c

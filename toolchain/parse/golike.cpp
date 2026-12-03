@@ -304,26 +304,26 @@ class GoLikeParser {
   // The parameters `Params` saw, with whether each is a value binding.
   llvm::SmallVector<std::pair<TokenIndex, bool>> params_;
   // The receiver of the method being parsed, and whether it's a value.
-  static inline std::string receiver_name_;
-  static inline bool receiver_by_value_ = false;
+  static inline thread_local std::string receiver_name_;
+  static inline thread_local bool receiver_by_value_ = false;
   // The variables captured by the function literal being parsed, by name.
   struct CaptureField {
     std::string field;
     bool by_value;
   };
-  static inline llvm::StringMap<CaptureField> captures_;
+  static inline thread_local llvm::StringMap<CaptureField> captures_;
   // The function literals already hoisted, by the index of their `func`.
   struct ClosureInfo {
     TokenIndex name = TokenIndex::None;
     llvm::SmallVector<Capture> captures;
     TokenIndex body_close = TokenIndex::None;
   };
-  static inline llvm::DenseMap<int32_t, ClosureInfo> closures_;
-  static inline int next_closure_ = 0;
+  static inline thread_local llvm::DenseMap<int32_t, ClosureInfo> closures_;
+  static inline thread_local int next_closure_ = 0;
   // Shared by all parsers of a file, so that temporaries get distinct names.
-  static inline int next_temp_ = 0;
+  static inline thread_local int next_temp_ = 0;
   // The structs declared in the file, by name.
-  static inline llvm::StringMap<llvm::SmallVector<Field>> structs_;
+  static inline thread_local llvm::StringMap<llvm::SmallVector<Field>> structs_;
 };
 
 }  // namespace

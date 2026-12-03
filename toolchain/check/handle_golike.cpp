@@ -11,6 +11,7 @@
 #include "toolchain/check/control_flow.h"
 #include "toolchain/check/convert.h"
 #include "toolchain/check/golike.h"
+#include "toolchain/check/golike_borrow.h"
 #include "toolchain/check/handle.h"
 #include "toolchain/check/inst.h"
 #include "toolchain/check/literal.h"
@@ -300,8 +301,21 @@ auto HandleParseNode(Context& context, Parse::GoSliceExprId node_id) -> bool {
   auto name_id = SemIR::NameId::ForIdentifier(
       context.identifiers().Add(high_id ? "slice" : "slice_from"));
   auto method_id = PerformMemberAccess(context, node_id, operand_id, name_id);
-  context.node_stack().Push(node_id,
-                            PerformCall(context, node_id, method_id, args));
+  auto result_id = PerformCall(context, node_id, method_id, args);
+  // The slice borrows the operand: mutably for a writable `[]T`.
+  if (result_id != SemIR::ErrorInst::InstId) {
+    bool is_mutable = false;
+    auto result_type_id = context.insts().Get(result_id).type_id();
+    if (auto class_type =
+            context.types().TryGetAs<SemIR::ClassType>(result_type_id)) {
+      is_mutable = context.names().GetFormatted(
+                       context.classes().Get(class_type->class_id).name_id) ==
+                   "Slice";
+    }
+    GoLikeRecordBorrow(context, result_id, operand_id, is_mutable);
+    GoLikeRecordBorrowsFrom(context, result_id, operand_id);
+  }
+  context.node_stack().Push(node_id, result_id);
   return true;
 }
 

@@ -93,6 +93,8 @@ CARBON_DIAGNOSTIC_KIND(UnrecognizedCharacters)
 CARBON_DIAGNOSTIC_KIND(GoLikeUnsupported)
 CARBON_DIAGNOSTIC_KIND(GoLikeParseUnsupported)
 CARBON_DIAGNOSTIC_KIND(GoLikeRuntimeNameNotFound)
+CARBON_DIAGNOSTIC_KIND(GoLikeUseAfterMove)
+CARBON_DIAGNOSTIC_KIND(GoLikeBorrowConflict)
 CARBON_DIAGNOSTIC_KIND(UnterminatedString)
 CARBON_DIAGNOSTIC_KIND(WrongRealLiteralExponent)
 

@@ -9,7 +9,15 @@
 | `structs.gol` | 结构体、值接收者和指针接收者方法、复合字面量、结构体参数、`for {}` 加 `break`、类型转换 |
 | `features.gol` | 切片和 map 字面量（含省略元素类型）、闭包、带多个值的 `switch`、浮点转整数、`defer` |
 
+| `borrow_errors.gol` | 借用检查拒绝的写法：借用期间修改、移动后使用、可能已移动、闭包借用。这个文件故意编译不过 |
+
 更大的程序见 `../demos/` 的三个 demo。
+
+看借用检查的报错：
+
+```bash
+./bazel-bin/toolchain/carbon compile --phase=check golike/proto/borrow_errors.gol
+```
 
 ## 怎么跑
 

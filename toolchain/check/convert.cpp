@@ -14,6 +14,7 @@
 #include "toolchain/base/kind_switch.h"
 #include "toolchain/check/action.h"
 #include "toolchain/check/context.h"
+#include "toolchain/check/golike_borrow.h"
 #include "toolchain/check/control_flow.h"
 #include "toolchain/check/core_identifier.h"
 #include "toolchain/check/cpp/export.h"
@@ -1867,6 +1868,11 @@ static auto PerformCopy(Context& context, SemIR::LocId loc_id,
                         SemIR::InstId expr_id, const ConversionTarget& target)
     -> SemIR::InstId {
   auto expr_loc_id = GetInstLocationOrFallback(context, expr_id, loc_id);
+  // golike: copying a value of a move-only type out of a variable moves it.
+  if (context.tokens().is_golike() &&
+      GoLikeIsMoveOnlyType(context, context.insts().Get(expr_id).type_id())) {
+    GoLikeRecordUse(context, expr_id, GoLikeUse::Move);
+  }
   auto copy_id = BuildUnaryOperator(
       context, expr_loc_id, {.interface_name = CoreIdentifier::Copy}, expr_id,
       target.diagnose, [&] {
@@ -1875,6 +1881,10 @@ static auto PerformCopy(Context& context, SemIR::LocId loc_id,
         return context.emitter().Build(expr_loc_id, CopyOfUncopyableType,
                                        expr_id);
       });
+  // golike: a copy borrows what its source borrows.
+  if (context.tokens().is_golike() && copy_id != SemIR::ErrorInst::InstId) {
+    GoLikeRecordBorrowsFrom(context, copy_id, expr_id);
+  }
   return copy_id;
 }
 
@@ -2474,8 +2484,32 @@ static auto ConversionNeedsCompleteTarget(Context& context,
   return true;
 }
 
+static auto ConvertImpl(Context& context, SemIR::LocId loc_id,
+                        SemIR::InstId expr_id, ConversionTarget target)
+    -> SemIR::InstId;
+
 auto Convert(Context& context, SemIR::LocId loc_id, SemIR::InstId expr_id,
              ConversionTarget target) -> SemIR::InstId {
+  auto result_id = ConvertImpl(context, loc_id, expr_id, target);
+  // golike: a conversion to a borrowing type, such as a `Vec` to a `[]const
+  // T`, borrows what it converts; between borrowing types, it borrows what
+  // its operand borrows.
+  if (context.tokens().is_golike() && result_id != expr_id &&
+      result_id != SemIR::ErrorInst::InstId &&
+      expr_id != SemIR::ErrorInst::InstId &&
+      GoLikeIsBorrowType(context, context.insts().Get(result_id).type_id())) {
+    if (!GoLikeIsBorrowType(context,
+                            context.insts().Get(expr_id).type_id())) {
+      GoLikeRecordBorrow(context, result_id, expr_id, /*is_mutable=*/false);
+    }
+    GoLikeRecordBorrowsFrom(context, result_id, expr_id);
+  }
+  return result_id;
+}
+
+static auto ConvertImpl(Context& context, SemIR::LocId loc_id,
+                        SemIR::InstId expr_id, ConversionTarget target)
+    -> SemIR::InstId {
   auto& sem_ir = context.sem_ir();
   auto orig_expr_id = expr_id;
 
@@ -2545,6 +2579,11 @@ auto Convert(Context& context, SemIR::LocId loc_id, SemIR::InstId expr_id,
     }
     return SemIR::ErrorInst::InstId;
   }
+  // golike: a `ref` argument or receiver borrows the place mutably.
+  if (target.kind == ConversionTarget::RefParam ||
+      target.kind == ConversionTarget::UnmarkedRefParam) {
+    GoLikeRecordUse(context, expr_id, GoLikeUse::MutBorrow);
+  }
   // golike: a variable that's a borrow (a `*T` parameter, which is a `ref`
   // binding) converts to a pointer to it, as in `S{p: p}`.
   if (context.tokens().is_golike() &&
@@ -2557,12 +2596,17 @@ auto Convert(Context& context, SemIR::LocId loc_id, SemIR::InstId expr_id,
       if (!context.types().Is<SemIR::PointerType>(expr_type_id) &&
           context.types().GetUnqualifiedType(pointee_type_id) ==
               context.types().GetUnqualifiedType(expr_type_id)) {
+        auto place_id = expr_id;
         expr_id = AddInst<SemIR::AddrOf>(
             context, loc_id,
             SemIR::AddrOf{
                 .type_id = GetPointerType(
                     context, context.types().GetTypeInstId(expr_type_id)),
                 .lvalue_id = expr_id});
+        GoLikeRecordBorrow(
+            context, expr_id, place_id,
+            !context.types().Is<SemIR::ConstType>(pointee_type_id) &&
+                !context.types().Is<SemIR::ConstType>(expr_type_id));
         starting_category = SemIR::GetExprCategory(sem_ir, expr_id);
       }
     }

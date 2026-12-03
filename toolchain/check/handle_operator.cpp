@@ -4,6 +4,7 @@
 
 #include "toolchain/check/action.h"
 #include "toolchain/check/context.h"
+#include "toolchain/check/golike_borrow.h"
 #include "toolchain/check/golike.h"
 #include "toolchain/check/control_flow.h"
 #include "toolchain/check/convert.h"
@@ -314,10 +315,17 @@ auto PerformAction(Context& context, SemIR::LocId loc_id,
   // TODO: Preserve spelling of type of operand where possible.
   auto type_id = context.insts().Get(value_id).type_id();
   auto type_inst_id = context.types().GetTypeInstId(type_id);
-  return AddInst<SemIR::AddrOf>(
+  auto addr_id = AddInst<SemIR::AddrOf>(
       context, loc_id,
       SemIR::AddrOf{.type_id = GetPointerType(context, type_inst_id),
                     .lvalue_id = value_id});
+  // golike: `&x` borrows `x`.
+  bool is_mutable = !context.types().Is<SemIR::ConstType>(type_id);
+  GoLikeRecordBorrow(context, addr_id, value_id, is_mutable);
+  if (is_mutable) {
+    GoLikeRecordUse(context, value_id, GoLikeUse::MutBorrow);
+  }
+  return addr_id;
 }
 
 auto HandleParseNode(Context& context, Parse::PrefixOperatorAmpId node_id)
